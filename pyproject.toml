@@ -1,0 +1,128 @@
+[project]
+name = "stepagent"
+version = "0.1.0"
+description = "StepAgent——图先于执行的通用流程编排框架（流程图先于执行定义，AI 只出现在显式声明的判断节点）"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+dependencies = [
+    "jsonschema>=4.20",
+    "httpx>=0.27",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "mypy>=1.10",
+    "ruff>=0.5",
+    "import-linter>=2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stepagent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+
+[tool.mypy]
+strict = true
+mypy_path = "src"
+files = ["src", "tests"]
+# JSON 边界统一使用递归类型别名 JsonValue，禁 Any（Tech-Design §2.5.1）
+disallow_any_unimported = true
+warn_unreachable = true
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "RUF"]
+# 中文注释/文档全角标点为项目风格，豁免歧义 unicode 检查
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+# 依赖契约（import-linter）——Tech-Design §2.7 import 方向断言表的机械检查
+[tool.importlinter]
+root_packages = ["stepagent"]
+
+[[tool.importlinter.contracts]]
+name = "dsl 不依赖任何业务模块（最底层）"
+type = "forbidden"
+source_modules = ["stepagent.dsl"]
+forbidden_modules = [
+    "stepagent.validator",
+    "stepagent.engine",
+    "stepagent.executors",
+    "stepagent.channel",
+    "stepagent.persistence",
+    "stepagent.canvas",
+]
+
+[[tool.importlinter.contracts]]
+name = "validator 只依赖 dsl"
+type = "forbidden"
+source_modules = ["stepagent.validator"]
+forbidden_modules = [
+    "stepagent.engine",
+    "stepagent.executors",
+    "stepagent.channel",
+    "stepagent.persistence",
+    "stepagent.canvas",
+]
+
+[[tool.importlinter.contracts]]
+name = "persistence 只依赖 dsl"
+type = "forbidden"
+source_modules = ["stepagent.persistence"]
+forbidden_modules = [
+    "stepagent.validator",
+    "stepagent.engine",
+    "stepagent.executors",
+    "stepagent.channel",
+    "stepagent.canvas",
+]
+
+[[tool.importlinter.contracts]]
+name = "engine 不依赖 executors/channel/canvas"
+type = "forbidden"
+source_modules = ["stepagent.engine"]
+forbidden_modules = [
+    "stepagent.executors",
+    "stepagent.channel",
+    "stepagent.canvas",
+]
+
+[[tool.importlinter.contracts]]
+name = "executors 不依赖 channel 实现包与 canvas"
+type = "forbidden"
+source_modules = ["stepagent.executors"]
+forbidden_modules = [
+    "stepagent.channel",
+    "stepagent.canvas",
+]
+
+[[tool.importlinter.contracts]]
+name = "channel 不依赖 canvas"
+type = "forbidden"
+source_modules = ["stepagent.channel"]
+forbidden_modules = ["stepagent.canvas"]
+
+[[tool.importlinter.contracts]]
+name = "canvas 只读 dsl 与 engine（禁其余全部业务模块）"
+type = "forbidden"
+source_modules = ["stepagent.canvas"]
+forbidden_modules = [
+    "stepagent.validator",
+    "stepagent.executors",
+    "stepagent.channel",
+    "stepagent.persistence",
+]
