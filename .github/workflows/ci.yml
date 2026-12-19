@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "work/**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install pytest pytest-asyncio mypy ruff import-linter
+      - name: ruff
+        run: ruff check .
+      - name: mypy strict
+        run: mypy
+      - name: import-linter 依赖契约
+        run: lint-imports
+      - name: pytest
+        run: pytest
+      - name: 纪律静态检查
+        run: bash tools/discipline_scan.sh
