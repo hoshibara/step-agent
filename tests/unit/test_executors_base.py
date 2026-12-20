@@ -23,6 +23,7 @@ from stepagent.executors.base import (
     BaseExecutor,
     MissingField,
     is_missing,
+    schema_error,
     snapshot_lookup,
 )
 from stepagent.executors.registry import ExecutorAssets, default_registry
@@ -131,3 +132,37 @@ def test_executor_assets_defaults_empty() -> None:
 
 def test_missing_field_is_private_sentinel_type() -> None:
     assert MissingField() is not None
+
+# ---- schema_error（API/JUDGE 共用校验原语）----
+
+
+def test_schema_error_valid_schema_and_instance() -> None:
+    schema: JsonValue = {"type": "object", "required": ["a"]}
+    assert schema_error({"a": 1}, schema) is None
+    assert schema_error({}, schema) is not None
+
+
+def test_schema_error_bool_schema() -> None:
+    assert schema_error(1, True) is None
+    assert schema_error(1, False) == "False schema does not allow 1"
+
+
+def test_schema_error_non_object_form_rejected() -> None:
+    assert schema_error(1, 42) == "schema 形态非法（应为 object 或 bool）"
+    assert schema_error(1, None) == "schema 形态非法（应为 object 或 bool）"
+
+
+def test_schema_error_metaschema_violation_rejected() -> None:
+    assert schema_error(1, {"type": "no-such-type"}) == "schema 本体非法（结构违反元 schema）"
+
+
+def test_schema_error_is_deterministic() -> None:
+    schema: JsonValue = {
+        "type": "object",
+        "properties": {"a": {"type": "string"}, "b": {"type": "integer"}},
+        "required": ["a", "b"],
+    }
+    instance: JsonValue = {"a": 2, "b": "x"}
+    first = schema_error(instance, schema)
+    assert first is not None
+    assert first == schema_error(instance, schema)

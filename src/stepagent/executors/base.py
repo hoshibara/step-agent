@@ -22,6 +22,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TypeAlias
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
 from stepagent import JsonValue
 from stepagent.dsl.path import parse_path
 from stepagent.engine.protocol import (
@@ -61,6 +64,24 @@ def snapshot_lookup(snapshot: Snapshot, path: str) -> JsonValue | MissingField:
 def is_missing(value: JsonValue | MissingField) -> bool:
     """判别导航结果是否未命中。"""
     return isinstance(value, MissingField)
+
+
+def schema_error(instance: JsonValue, schema: JsonValue) -> str | None:
+    """jsonschema（Draft 2020-12）校验：不合规返回首个错误的摘要，合规 None。
+
+    API response / JUDGE(model) output 的执行器内校验共用原语（契约
+    先行：校验在执行器内完成，原始输出不过 schema 不写黑板）。取首个
+    错误保证确定性（同一实例同一 schema 恒同一摘要）；schema 形态
+    非法（非 object/bool）视为契约缺陷保守拒绝。
+    """
+    if not isinstance(schema, (dict, bool)):
+        return "schema 形态非法（应为 object 或 bool）"
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError:
+        return "schema 本体非法（结构违反元 schema）"
+    error = next(iter(Draft202012Validator(schema).iter_errors(instance)), None)
+    return None if error is None else error.message
 
 
 class BaseExecutor:
