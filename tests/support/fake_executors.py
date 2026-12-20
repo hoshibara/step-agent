@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from stepagent import JsonValue
 from stepagent.engine.protocol import (
     ExecutionContext,
+    Executor,
     ExecutorOutcome,
     ExecutorRegistry,
     Produced,
@@ -68,7 +69,7 @@ def produced(paths: Mapping[str, JsonValue]) -> Produced:
 
 
 def registry_of(
-    executor: ScriptedExecutor, skip: tuple[str, ...] = ()
+    executor: Executor, skip: tuple[str, ...] = ()
 ) -> ExecutorRegistry:
     """全部八类型绑定同一执行器的注册表（脚本按 node_id 区分）。"""
     registry = ExecutorRegistry()

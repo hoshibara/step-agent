@@ -19,6 +19,7 @@ from pathlib import Path
 from stepagent import JsonValue
 from stepagent.engine.protocol import ExecutorRegistry
 from stepagent.executors.io_port import Channel
+from stepagent.executors.template import TemplateExecutor
 
 
 @dataclass(frozen=True)
@@ -50,5 +51,8 @@ def default_registry(
     scripts_root/endpoint_urls/model_client 由对应执行器的绑定 commit
     逐步接线——未绑定的类型在 engine dispatch 侧统一映射 infra_failure。
     """
-    del channel, assets, scripts_root, endpoint_urls, model_client
-    return ExecutorRegistry()
+    asset_table = assets if assets is not None else ExecutorAssets()
+    del channel, scripts_root, endpoint_urls, model_client
+    registry = ExecutorRegistry()
+    registry.bind("TEMPLATE", TemplateExecutor(asset_table.templates))
+    return registry
