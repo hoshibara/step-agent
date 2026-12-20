@@ -6,6 +6,7 @@
 from stepagent.validator.basic import (
     r01_references,
     r02_reads_origin,
+    r04_control,
 )
 
-__all__ = ["r01_references", "r02_reads_origin"]
+__all__ = ["r01_references", "r02_reads_origin", "r04_control"]
