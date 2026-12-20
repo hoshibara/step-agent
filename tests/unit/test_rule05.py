@@ -143,7 +143,15 @@ class Test规则5severity消费:
         assert "ai_nodes_max" in hits[0].message
 
     def test_超预算hard不进lint通道(self) -> None:
-        flow = _flow_of_two_judges()
+        flow = build_flow(
+            [
+                ingress(),
+                judge_model("judge_a", reads=("request",), writes=("verdict_a",)),
+                judge_model("judge_b", reads=("request",), writes=("verdict_b",)),
+                egress(reads=("verdict_a",)),
+                egress(node_id="egress_error", reads=("request",)),
+            ]
+        )
         warnings = lint(flow)
         assert tuple(w for w in warnings if w.rule == 5) == ()
 
