@@ -12,4 +12,5 @@ from stepagent.validator.basic import (  # noqa: F401
     r07_router_expr,
     r08_template_vars,
     r09_mount_semantics,
+    r10_phase_matrix,
 )

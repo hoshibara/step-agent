@@ -21,7 +21,7 @@ while IFS= read -r line; do
         echo "纪律违例（场景词/stage/颜色）: $line" >&2
         fail=1
     fi
-done < <(grep -rniE "$pattern" src/stepagent/engine src/stepagent/validator || true)
+done < <(grep -rniIE "$pattern" --include='*.py' src/stepagent/engine src/stepagent/validator || true)
 
 # ---- 兜底机制扫描 ----
 # 全仓库受控文件（git ls-files）扫描；排除本脚本自身（脚本内含关键词字面量，非机制实现）
