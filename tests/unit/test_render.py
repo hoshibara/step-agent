@@ -8,12 +8,14 @@ import dataclasses
 
 from stepagent.canvas.derive import derive_edges
 from stepagent.canvas.render import RetryBadge, render
+from stepagent.canvas.runtime import RuntimeView
 from stepagent.dsl.flow import (
     ApiImpl,
     EgressImpl,
     Flow,
     Impl,
     IngressImpl,
+    JudgeHumanImpl,
     JudgeModelImpl,
     Node,
     NodeType,
@@ -219,3 +221,119 @@ class Test纯函数与零副作用:
         except dataclasses.FrozenInstanceError:
             return
         raise AssertionError("RetryBadge 应为 frozen")
+    def test_JUDGE_human与model同色橙(self) -> None:
+        human = Node(
+            id="h",
+            type="JUDGE",
+            title="人工复核",
+            impl=JudgeHumanImpl(
+                backend="human",
+                assignee="role://support-lead",
+                task_schema="schema://t",
+                decision_schema="schema://d",
+                on_timeout="egress_timeout",
+            ),
+        )
+        assert render(_flow((human,))).nodes[0].color == "orange"
+
+    def test_角标与颜色联合渲染(self) -> None:
+        judge = dataclasses.replace(_node("JUDGE", "j"), retry=2)
+        view = render(_flow((judge,))).nodes[0]
+        assert view.color == "orange"
+        assert view.retry_badge == RetryBadge(count=2, icon="retry")
+
+
+class Test运行时只读叠加:
+    def test_静态渲染状态字段为None(self) -> None:
+        judge = dataclasses.replace(_node("JUDGE", "j"), reads=("verdict",))
+        view = render(_flow((judge,))).nodes[0]
+        assert view.runtime_state is None
+        assert view.reads_ready is None
+
+    def test_节点状态叠加(self) -> None:
+        nodes = (
+            dataclasses.replace(_node("IO_INGRESS", "ing")),
+            dataclasses.replace(_node("JUDGE", "j"), retry=2),
+            dataclasses.replace(_node("IO_WAIT", "wait")),
+            dataclasses.replace(_node("API", "api")),
+            dataclasses.replace(_node("SCRIPT", "s")),
+        )
+        runtime = RuntimeView(
+            node_states={"ing": "succeeded", "j": "running", "wait": "suspended", "api": "failed"}
+        )
+        states = {n.id: n.runtime_state for n in render(_flow(nodes), runtime).nodes}
+        assert states == {
+            "ing": "succeeded",
+            "j": "running",
+            "wait": "suspended",
+            "api": "failed",
+            "s": "pending",
+        }
+
+    def test_未列出节点缺省pending(self) -> None:
+        runtime = RuntimeView(node_states={})
+        view = render(_flow((_node("SCRIPT", "s"),)), runtime).nodes[0]
+        assert view.runtime_state == "pending"
+
+    def test_reads就绪_精确路径写入满足(self) -> None:
+        script = dataclasses.replace(_node("SCRIPT", "s"), reads=("verdict",))
+        runtime = RuntimeView(written_paths=frozenset({"verdict"}))
+        assert render(_flow((script,)), runtime).nodes[0].reads_ready is True
+
+    def test_reads就绪_祖先路径写入满足(self) -> None:
+        script = dataclasses.replace(_node("SCRIPT", "s"), reads=("verdict.confidence",))
+        runtime = RuntimeView(written_paths=frozenset({"verdict"}))
+        assert render(_flow((script,)), runtime).nodes[0].reads_ready is True
+
+    def test_reads就绪_未写不满足(self) -> None:
+        script = dataclasses.replace(_node("SCRIPT", "s"), reads=("verdict",))
+        runtime = RuntimeView(written_paths=frozenset({"request"}))
+        assert render(_flow((script,)), runtime).nodes[0].reads_ready is False
+
+    def test_reads就绪_子路径写入不满足祖先读(self) -> None:
+        script = dataclasses.replace(_node("SCRIPT", "s"), reads=("verdict",))
+        runtime = RuntimeView(written_paths=frozenset({"verdict.confidence"}))
+        assert render(_flow((script,)), runtime).nodes[0].reads_ready is False
+
+    def test_reads就绪_多字段全部就绪才为真(self) -> None:
+        script = dataclasses.replace(_node("SCRIPT", "s"), reads=("verdict", "request"))
+        runtime = RuntimeView(written_paths=frozenset({"verdict"}))
+        assert render(_flow((script,)), runtime).nodes[0].reads_ready is False
+
+    def test_reads就绪_空reads恒就绪(self) -> None:
+        script = _node("SCRIPT", "s")
+        runtime = RuntimeView(written_paths=frozenset())
+        assert render(_flow((script,)), runtime).nodes[0].reads_ready is True
+
+    def test_运行时叠加不影响edges(self) -> None:
+        nodes = (
+            dataclasses.replace(_node("JUDGE", "j"), writes=("verdict",)),
+            dataclasses.replace(_node("ROUTER", "rt"), reads=("verdict",)),
+        )
+        flow = _flow(nodes)
+        runtime = RuntimeView(
+            node_states={"j": "succeeded"}, written_paths=frozenset({"verdict"})
+        )
+        assert render(flow, runtime).edges == render(flow).edges
+
+    def test_输入runtime不被修改(self) -> None:
+        nodes = (dataclasses.replace(_node("SCRIPT", "s"), reads=("verdict",)),)
+        runtime = RuntimeView(
+            node_states={"s": "running"}, written_paths=frozenset({"verdict"})
+        )
+        before = dataclasses.asdict(runtime)
+        render(_flow(nodes), runtime)
+        assert dataclasses.asdict(runtime) == before
+
+    def test_叠加幂等_两次渲染相等(self) -> None:
+        nodes = (dataclasses.replace(_node("SCRIPT", "s"), reads=("verdict",)),)
+        runtime = RuntimeView(written_paths=frozenset({"verdict"}))
+        assert render(_flow(nodes), runtime) == render(_flow(nodes), runtime)
+
+    def test_RuntimeView不可变(self) -> None:
+        runtime = RuntimeView(node_states={"s": "running"})
+        try:
+            runtime.node_states = {}  # type: ignore[misc]
+        except dataclasses.FrozenInstanceError:
+            return
+        raise AssertionError("RuntimeView 应为 frozen")
