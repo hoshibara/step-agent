@@ -18,12 +18,14 @@ SCHEMA_OPTIONAL_X: JsonValue = {
     "properties": {"x": {"type": "string"}},
 }
 SCHEMA_ANYOF_DIVERGENT: JsonValue = {
+    "type": "object",
     "anyOf": [
         {"type": "object", "required": ["x"], "properties": {"x": {"type": "string"}}},
         {"type": "object", "required": ["y"], "properties": {"y": {"type": "string"}}},
     ]
 }
 SCHEMA_ALLOF_REQUIRED_X: JsonValue = {
+    "type": "object",
     "allOf": [{"type": "object", "required": ["x"], "properties": {"x": {"type": "string"}}}]
 }
 SCHEMA_NESTED_REQUIRED: JsonValue = {
@@ -100,6 +102,7 @@ class TestOptional守卫:
 
     def test_oneOf全分支必写免守卫(self) -> None:
         schema: JsonValue = {
+            "type": "object",
             "oneOf": [
                 {"type": "object", "required": ["x"], "properties": {"x": {}}},
                 {"type": "object", "required": ["x"], "properties": {"x": {}}},
@@ -120,6 +123,29 @@ class TestOptional守卫:
         assert _errors(
             "a.x == 1", ("a",), {"a": (SCHEMA_REQUIRED_X, SCHEMA_NESTED_REQUIRED)}
         ) == ()
+
+    def test_type数组含null保守要求守卫(self) -> None:
+        schema: JsonValue = {
+            "type": ["object", "null"],
+            "required": ["x"],
+            "properties": {"x": {}},
+        }
+        errors = _errors("a.x == 1", ("a",), {"a": (schema,)})
+        assert len(errors) == 1
+        assert "exists 守卫" in errors[0].message
+
+    def test_type缺失保守要求守卫(self) -> None:
+        schema: JsonValue = {"required": ["x"], "properties": {"x": {}}}
+        errors = _errors("a.x == 1", ("a",), {"a": (schema,)})
+        assert len(errors) == 1
+
+    def test_type单元素object数组等同object(self) -> None:
+        schema: JsonValue = {
+            "type": ["object"],
+            "required": ["x"],
+            "properties": {"x": {}},
+        }
+        assert _errors("a.x == 1", ("a",), {"a": (schema,)}) == ()
 
     def test_ref无法解析保守要求守卫(self) -> None:
         schema: JsonValue = {"$ref": "#/$defs/x"}

@@ -74,7 +74,7 @@ def _must_write(schema: JsonValue, rel: tuple[str, ...]) -> bool:
     if "$ref" in schema:
         return False
     type_decl = schema.get("type")
-    if isinstance(type_decl, str) and type_decl != "object":
+    if type_decl != "object" and type_decl != ["object"]:
         return False
     seg, rest = rel[0], rel[1:]
     result = False
