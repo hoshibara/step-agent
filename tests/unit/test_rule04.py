@@ -19,10 +19,6 @@ from _flowkit import (
 )
 
 
-def _full_graph(*extra: object) -> tuple[object, ...]:
-    return extra
-
-
 class Test规则4正例:
     def test_豁免类型不声明on_failure通过(self) -> None:
         errors = errors_of(
@@ -48,6 +44,16 @@ class Test规则4正例:
                 ingress(),
                 judge_model("judge", reads=("request",), writes=("verdict",), retry=2),
                 egress(reads=("verdict",)),
+                egress(node_id="egress_error", reads=("request",)),
+            ]
+        )
+        assert rule_errors(errors, 4) == ()
+
+    def test_egress声明on_failure合法通过(self) -> None:
+        errors = errors_of(
+            [
+                ingress(),
+                egress(reads=("request",), on_failure="egress_error"),
                 egress(node_id="egress_error", reads=("request",)),
             ]
         )
@@ -202,6 +208,34 @@ class Test规则4反例:
         assert len(hits) == 1
         assert "retry" in hits[0].message
         assert hits[0].node_id == "validate"
+
+    def test_io_wait缺on_failure被拒(self) -> None:
+        errors = errors_of(
+            [
+                ingress(),
+                wait("clarify", reads=("request",), writes=("clarify_reply",), on_failure=None),
+                egress(reads=("clarify_reply",)),
+                egress(node_id="egress_timeout", reads=("request",)),
+            ]
+        )
+        hits = rule_errors(errors, 4)
+        assert len(hits) == 1
+        assert hits[0].node_id == "clarify"
+
+    def test_judge_human缺on_failure被拒(self) -> None:
+        errors = errors_of(
+            [
+                ingress(),
+                judge_human(
+                    "review", reads=("request",), writes=("verdict_final",), on_failure=None
+                ),
+                egress(reads=("verdict_final",)),
+                egress(node_id="egress_timeout", reads=("request",)),
+            ]
+        )
+        hits = rule_errors(errors, 4)
+        assert len(hits) == 1
+        assert hits[0].node_id == "review"
 
     def test_judge_human声明retry被拒(self) -> None:
         errors = errors_of(

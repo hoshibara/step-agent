@@ -14,8 +14,6 @@ from stepagent.dsl.flow import Flow
 
 Severity = Literal["hard", "soft"]
 
-RULE_RANGE = range(1, 15)  # 规则编号 1–14（设计 §12）
-
 
 @dataclass(frozen=True)
 class ValidationError:
