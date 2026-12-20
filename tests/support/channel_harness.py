@@ -27,6 +27,7 @@ class EngineSpy:
         self._engine = engine
         self.start_calls: list[str] = []
         self.submit_calls: list[str] = []
+        self.submit_payloads: list[Mapping[str, JsonValue]] = []
 
     async def start(self, flow: Flow, trigger: TriggerEvent) -> InstanceId:
         self.start_calls.append(trigger.endpoint)
@@ -36,6 +37,7 @@ class EngineSpy:
         self, credential_id: str, payload: Mapping[str, JsonValue]
     ) -> SubmitOutcome:
         self.submit_calls.append(credential_id)
+        self.submit_payloads.append(dict(payload))
         return await self._engine.submit(credential_id, payload)
 
 

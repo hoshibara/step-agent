@@ -41,6 +41,10 @@ class DedupGate:
 
     状态均为提交事件的自然衍生物：活跃代际由 dispatch 观察维护（执行器
     派发材料携带凭证 id），落地/作废/终止由提交裁决回流与宿主同步维护。
+    状态集（活跃代际/落地/作废/终止）随实例生命周期单调增长——治理
+    （终态实例归档清理）由组合根按实例回收策略承担。凭证 id 解析依赖
+    引擎签发契约：instance_id 与 node_id 不含冒号（instance_id 形如
+    ``{flow_version[:12]}-{ts}-{counter}`，node_id 为标识符）。
     """
 
     def __init__(self) -> None:

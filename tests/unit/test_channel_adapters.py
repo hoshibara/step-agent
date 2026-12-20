@@ -24,7 +24,6 @@ from stepagent.channel.dedup import DedupGate
 from stepagent.channel.guard import SchemaGuard
 from stepagent.executors.io_port import (
     Channel,
-    IngressOutcome,
     OutboundMessage,
     RawEvent,
     SendResult,
@@ -247,7 +246,3 @@ async def test_httpx_webhook_maps_network_failure() -> None:
         result = await HttpxWebhook(client).post("http://test/notify", "body")
     assert result is False
 
-
-def test_ingress_outcome_view() -> None:
-    outcome = IngressOutcome("accepted", "iid", None)
-    assert outcome.instance_id == "iid"

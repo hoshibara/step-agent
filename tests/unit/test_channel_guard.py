@@ -120,6 +120,16 @@ async def test_ingress_missing_dedup_key_value_rejected() -> None:
     assert spy.start_calls == []
 
 
+async def test_ingress_dedup_key_type_dimension_distinct() -> None:
+    """数字 1 与字符串 "1" 为不同去重键（JSON 量纲规范化，不误杀）。"""
+    channel, spy = _ingress_channel(dedup_key="msg.id")
+    first = await channel.ingress(RawEvent("ep", {"msg": {"body": "ok", "id": 1}}))
+    second = await channel.ingress(RawEvent("ep", {"msg": {"body": "ok", "id": "1"}}))
+    assert first.outcome == "accepted"
+    assert second.outcome == "accepted"
+    assert spy.start_calls == ["ingress", "ingress"]
+
+
 async def test_ingress_unknown_endpoint_rejected() -> None:
     channel, spy = _ingress_channel()
     outcome = await channel.ingress(RawEvent("ghost", {}))
@@ -137,7 +147,8 @@ async def test_reply_schema_violation_rejected_without_engine_touch() -> None:
     outcome = await channel.submit_reply(
         credential_id, "schema://rep", {"text": 123}, mount="reply"
     )
-    assert outcome == SubmissionOutcome("rejected", "guard", outcome.reason)
+    assert outcome.outcome == "rejected"
+    assert outcome.origin == "guard"
     assert outcome.reason is not None
     assert outcome.reason.startswith("guard.rejected/schema_violation")
     assert spy.submit_calls == []
@@ -150,6 +161,7 @@ async def test_reply_compliant_lands_blackboard() -> None:
     )
     assert outcome == SubmissionOutcome("accepted", "engine", None)
     assert spy.submit_calls == [credential_id]
+    assert spy.submit_payloads == [{"reply": {"text": "hi"}}]
     board = await store.load_blackboard(instance)
     assert board["reply"] == {"text": "hi"}
 
@@ -204,6 +216,29 @@ def test_guard_accepts_compliant_payload() -> None:
     assert isinstance(verdict, GuardResult)
     assert verdict.outcome == "accepted"
     assert verdict.reason is None
+
+
+async def test_reply_mountless_payload_passthrough_for_multi_writes() -> None:
+    """多 writes（规则 9 顶层拆解）：挂载形态 payload 原样直通引擎。"""
+    engine, _store = make_engine()
+    spy = EngineSpy(engine)
+    multi: dict[str, JsonValue] = {
+        "multi": {
+            "type": "object",
+            "properties": {
+                "part_a": {"type": "integer"},
+                "part_b": {"type": "string"},
+            },
+            "required": ["part_a", "part_b"],
+        }
+    }
+    channel = DefaultChannel(spy, SchemaGuard(multi), DedupGate())
+    outcome = await channel.submit_reply(
+        "iid:h:1", "schema://multi", {"part_a": 1, "part_b": "x"}
+    )
+    assert outcome == SubmissionOutcome("rejected", "engine", "credential_invalid")
+    assert spy.submit_calls == ["iid:h:1"]
+    assert spy.submit_payloads == [{"part_a": 1, "part_b": "x"}]
 
 
 def test_default_channel_satisfies_channel_protocol() -> None:

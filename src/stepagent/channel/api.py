@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -130,7 +131,9 @@ def _evaluate_dedup_key(
     """dedup_key 对事件体的键取值（设计 §6.2）。键为字段路径（设计
     §3.1 字段路径规范：原始消息字段点分寻址——非布尔域表达式，不经
     check_expr）。路径非法或事件体取值不出返回 None——声明即契约，
-    防重复触发的机制完整性优先，按保守方向拒收。"""
+    防重复触发的机制完整性优先，按保守方向拒收。键值按 JSON 量纲
+    规范化（类型区分：数字 1 与字符串 "1" 为不同键，不误杀；数值
+    1 与 1.0 键不同属漏判——方向安全，少拒不误杀）。"""
     try:
         segments = parse_path(expression)
     except ValueError:
@@ -140,14 +143,16 @@ def _evaluate_dedup_key(
         if not isinstance(current, Mapping) or segment not in current:
             return None
         current = current[segment]
-    return str(current)
+    return json.dumps(current, sort_keys=True, ensure_ascii=False)
 
 
 class DefaultChannel:
     """Channel 协议基座实现：通径编排（Guard/去重/引擎提交）+ 收发记录。
 
     记录（ingress_events/dispatched_tasks/sent_messages）供组合根观测与
-    测试断言；单次投递经 ``_deliver`` 钩子由适配器覆写或注入。
+    测试断言；单次投递经注入传输通道承载。去重状态（事件键集）随渠道
+    生命周期单调增长——治理（清理/重置）由组合根按渠道重建策略承担
+    （实例终态即事件键失去意义，可与 DedupGate 同策略治理）。
     """
 
     def __init__(
@@ -211,20 +216,28 @@ class DefaultChannel:
         schema_ref: str,
         payload: Mapping[str, JsonValue],
         *,
-        mount: str,
+        mount: str | None = None,
     ) -> SubmissionOutcome:
         """回复通径（IO_WAIT 回复/JUDGE(human) 回填共用）：凭证 id 含
-        代际段；payload 为表单内容（按 schema_ref 校验），mount 为凭证
-        对应节点的 writes 挂载路径（组合根从流程声明提供）——合规内容
-        按 {mount: payload} 挂载形态提交引擎（引擎挂载契约）；Guard
-        拒收不触碰引擎。"""
+        代际段；payload 按 schema_ref 校验，两种形态对应规则 9 挂载语义：
+
+        - mount 提供时（单 writes——schema 直接描述该路径内容）：payload
+          为表单内容，合规后按 {mount: payload} 包装提交引擎（引擎挂载
+          契约：payload 顶层键 ∈ node.writes）；mount 由组合根从流程声明
+          提供（提交者不可指定挂载路径）。
+        - mount 缺省时（多 writes——schema 顶层字段名与 writes 路径一一
+          对应挂载）：payload 本身即挂载形态且与 schema 同构，原样直通
+          引擎。
+
+        Guard/门拒收不触碰引擎。"""
         verdict = self._guard.check(schema_ref, payload)
         if verdict.outcome == "rejected":
             return SubmissionOutcome("rejected", "guard", verdict.reason)
         reason = self._gate.check(credential_id)
         if reason is not None:
             return SubmissionOutcome("rejected", "dedup", reason)
-        outcome = await self._engine.submit(credential_id, {mount: dict(payload)})
+        submission = {mount: dict(payload)} if mount is not None else dict(payload)
+        outcome = await self._engine.submit(credential_id, submission)
         self._gate.observe_submission(credential_id, outcome)
         if isinstance(outcome, Accepted):
             return SubmissionOutcome("accepted", "engine", None)
