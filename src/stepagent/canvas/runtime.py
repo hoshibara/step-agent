@@ -19,7 +19,7 @@ NodeRuntimeState: TypeAlias = Literal[
     "suspended",  # 挂起等待（JUDGE(human)/IO_WAIT）
     "succeeded",  # 完成（writes 已落黑板）
     "failed",     # 失败（沿 on_failure 跳转）
-    "skipped",    # 被跳转隔离，不再执行（设计 §7"跳转即隔离"）
+    "skipped",    # 被跳转隔离——当前路径变体上等待已解除，非永久跳过（设计 §7"隔离解除的是等待"）
 ]
 
 

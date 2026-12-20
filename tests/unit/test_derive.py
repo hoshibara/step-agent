@@ -316,3 +316,44 @@ class Test纯函数与零副作用:
         except dataclasses.FrozenInstanceError:
             return
         raise AssertionError("Edge 应为 frozen")
+
+class Test推导边界契约:
+    """edges 是"只提取不判定"的渲染视图——悬空引用/自环照常提取，
+    合法性判定属 validator 职责（derive.py 模块 docstring 契约）。"""
+
+    def test_控制边同kind去重(self) -> None:
+        router = _router(
+            "rt", reads=(), branches=(("x > 1", "b"), ("x < 0", "b")), default_to="c"
+        )
+        flow = _flow((router, _script("b"), _script("c")))
+        assert derive_edges(flow) == (
+            Edge("rt", "b", "control_branch"),
+            Edge("rt", "c", "control_default"),
+        )
+
+    def test_悬空引用照常提取(self) -> None:
+        flow = _flow((_script("a", on_failure="ghost"),))
+        assert derive_edges(flow) == (Edge("a", "ghost", "control_failure"),)
+
+    def test_数据自环照常提取(self) -> None:
+        flow = _flow((_script("a", reads=("x",), writes=("x",)),))
+        assert derive_edges(flow) == (Edge("a", "a", "data"),)
+
+    def test_branch与default同目标跨kind并存(self) -> None:
+        router = _router("rt", reads=(), branches=(("x > 1", "b"),), default_to="b")
+        flow = _flow((router, _script("b")))
+        assert derive_edges(flow) == (
+            Edge("rt", "b", "control_branch"),
+            Edge("rt", "b", "control_default"),
+        )
+
+    def test_转义点字段名前缀匹配按段判定(self) -> None:
+        writer = _script("w", writes=("verdict",))
+        reader = Node(
+            id="r",
+            type="SCRIPT",
+            title="r",
+            reads=(r"verdict\.confidence",),
+            impl=ScriptImpl(runtime="python", entry="scripts/a.py"),
+        )
+        assert derive_edges(_flow((writer, reader))) == ()

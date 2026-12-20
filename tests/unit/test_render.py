@@ -337,3 +337,11 @@ class Test运行时只读叠加:
         except dataclasses.FrozenInstanceError:
             return
         raise AssertionError("RuntimeView 应为 frozen")
+    def test_skipped状态叠加(self) -> None:
+        nodes = (
+            dataclasses.replace(_node("ROUTER", "rt"), default_to="b"),
+            _node("SCRIPT", "b"),
+        )
+        runtime = RuntimeView(node_states={"rt": "skipped", "b": "pending"})
+        states = {n.id: n.runtime_state for n in render(_flow(nodes), runtime).nodes}
+        assert states == {"rt": "skipped", "b": "pending"}
