@@ -156,6 +156,14 @@ class StoreContractTests:
         }
         assert await store.load_blackboard("nope") == {}
 
+    async def test_load_blackboard_视图与事实源零别名(self, store: Store) -> None:
+        await store.write_blackboard("i1", (WriteOp("items", [1, 2]),))
+        view = await store.load_blackboard("i1")
+        items = view["items"]
+        assert isinstance(items, list)
+        items.append(3)  # 调用方原地修改返回视图
+        assert await store.load_blackboard("i1") == {"items": [1, 2]}  # 事实源未污染
+
     async def test_append_log_实例内全序序列号_按调用顺序(self, store: Store) -> None:
         e1 = LogEntry(LogKind.NODE_STARTED, "ingress", None, _AT)
         e2 = LogEntry(LogKind.NODE_COMPLETED, "ingress", {"writes": ["request.text"]}, _AT + 1)
@@ -204,6 +212,13 @@ class StoreContractTests:
         await store.invalidate_credential("c1")  # 幂等：重复作废无操作
         assert await store.load_credentials("i1") == ()
         assert await store.load_credentials("nope") == ()
+        # 同凭证重复保存按最后保存序移尾（memory/sqlite 双实现一致语义）
+        c3 = CredentialRecord("c3", "i1", "n3", 1)
+        c4 = CredentialRecord("c4", "i1", "n4", 1)
+        await store.save_credential(c3)
+        await store.save_credential(c4)
+        await store.save_credential(c3)
+        assert await store.load_credentials("i1") == (c4, c3)
 
     async def test_credential_复合操作原子可见(self, store: Store) -> None:
         c1 = CredentialRecord("c1", "i1", "n1", 1)
