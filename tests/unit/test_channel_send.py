@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from tests.support.channel_harness import EngineSpy, make_engine
+from tests.support.channel_harness import EngineSpy, RecordingSleeper, make_engine
 
 from stepagent.channel.api import DefaultChannel, SendTransport
 from stepagent.channel.dedup import DedupGate
@@ -36,26 +36,16 @@ class _ScriptedTransport:
         return step
 
 
-class _RecordingSleeper:
-    """注入 sleeper：记录退避等待序列（测试编排，无真实时钟）。"""
-
-    def __init__(self) -> None:
-        self.calls: list[float] = []
-
-    async def __call__(self, seconds: float) -> None:
-        self.calls.append(seconds)
-
-
 def _channel(
     script: Sequence[bool | Exception] = (),
     *,
     supports_dedup: bool = True,
     max_attempts: int = 3,
-) -> tuple[DefaultChannel, EngineSpy, _ScriptedTransport, _RecordingSleeper]:
+) -> tuple[DefaultChannel, EngineSpy, _ScriptedTransport, RecordingSleeper]:
     engine, _store = make_engine()
     spy = EngineSpy(engine)
     transport = _ScriptedTransport(script)
-    sleeper = _RecordingSleeper()
+    sleeper = RecordingSleeper()
     channel = DefaultChannel(
         spy,
         SchemaGuard({}),

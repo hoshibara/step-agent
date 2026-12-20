@@ -93,3 +93,13 @@ def human_flow() -> Flow:
 async def suspended_instance(engine: Engine, flow: Flow) -> InstanceId:
     """启动流程并停在挂起点（ingress 执行器直接产出）。"""
     return await engine.start(flow, TriggerEvent(endpoint="ingress"))
+
+
+class RecordingSleeper:
+    """注入 sleeper：记录退避等待序列（测试编排，无真实时钟）。"""
+
+    def __init__(self) -> None:
+        self.calls: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.calls.append(seconds)
