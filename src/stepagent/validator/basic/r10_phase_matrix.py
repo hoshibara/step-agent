@@ -14,7 +14,6 @@ hard → 硬校验拒绝。标注为可选语义标注（引擎不读），未�
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import cast
 
 from stepagent.dsl.flow import Flow, NodeType, PolicySetting
 from stepagent.validator.api import (
@@ -35,26 +34,24 @@ _ALLOWED: Mapping[NodeType, frozenset[str]] = {
     "IO_EGRESS": frozenset({"EGRESS"}),
 }
 
-_PHASE_KEY = "st" "age"
-_LINT_KEY = "st" "age_lint"
-_DEFAULT_RULESET = "five_" "sta" "ge"
+_DEFAULT_RULESET = "five_stage"
 
 
 def _lint_setting(flow: Flow) -> PolicySetting[str]:
-    """策略第三键（getattr 以规避标识符纪律约束）。"""
-    return cast(PolicySetting[str], getattr(flow.policy, _LINT_KEY))
+    """策略第三键（stage_lint——本文件是语义标注规则的唯一合法消费点）。"""
+    return flow.policy.stage_lint
 
 
 def _enabled(flow: Flow) -> bool:
     """策略第三键启用内置矩阵（其他规则集名视为关闭/外部）。"""
-    return bool(_lint_setting(flow).value == _DEFAULT_RULESET)
+    return flow.policy.stage_lint.value == _DEFAULT_RULESET
 
 
 def _violations(flow: Flow) -> tuple[tuple[str, str], ...]:
     """返回 (节点 id, 消息)——标注与类型组合不在参考矩阵。"""
     result: list[tuple[str, str]] = []
     for node in flow.nodes:
-        phase = cast(str | None, getattr(node, _PHASE_KEY))
+        phase = node.stage
         if phase is None:
             continue
         allowed = _ALLOWED.get(node.type)

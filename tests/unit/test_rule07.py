@@ -141,3 +141,44 @@ class Test规则7回归:
             ]
         )
         assert isinstance(errors, tuple)
+
+    def test_互斥多写者并集保守性(self) -> None:
+        """评审 P2-1 回归：修复节点（无 schema 来源）与 JUDGE 互斥共写
+        同一路径时，该路径并集含形态未知来源 → 子路径引用必须守卫
+        （设计 §6.9 全部来源 schema 并集保守判定）。"""
+        set_content_source(ContentSource({"verdict": _VERDICT_REQUIRED}, {}, {}))
+        errors = errors_of(
+            [
+                ingress(),
+                judge_model("judge", reads=("request",), writes=("verdict",)),
+                {
+                    "id": "repair",
+                    "type": "SCRIPT",
+                    "title": "修复",
+                    "reads": ["error.message"],
+                    "writes": ["verdict"],
+                    "timeout": 30,
+                    "idempotent": True,
+                    "on_failure": "egress",
+                    "impl": {
+                        "runtime": "python",
+                        "entry": "scripts/repair.py",
+                        "args": {"text": "error.message"},
+                    },
+                },
+                {
+                    "id": "conf_router",
+                    "type": "ROUTER",
+                    "title": "阈值分支",
+                    "reads": ["verdict"],
+                    "branches": [{"when": "verdict.confidence < 0.7", "to": "egress_low"}],
+                    "default_to": "egress",
+                },
+                egress(reads=("verdict",)),
+                egress(node_id="egress_low", reads=("verdict",)),
+                egress(node_id="egress_error", reads=("request",)),
+            ]
+        )
+        hits = rule_errors(errors, 7)
+        assert len(hits) == 1
+        assert "exists 守卫" in hits[0].message

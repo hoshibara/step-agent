@@ -11,6 +11,9 @@ exists 精确匹配一致（祖先 section 不守卫子路径 optional 性）。
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+from stepagent import JsonValue
 from stepagent.dsl.expr.check import check_expr
 from stepagent.dsl.flow import Flow, Node, TemplateImpl
 from stepagent.validator.api import (
@@ -23,7 +26,9 @@ from stepagent.validator.content import build_schema_set, content_source, ref_na
 from stepagent.validator.template_vars import extract_vars, guard_expr
 
 
-def _audit(flow: Flow, node: Node, impl: TemplateImpl) -> tuple[list[str], list[str]]:
+def _audit(
+    node: Node, impl: TemplateImpl, schema_set: Mapping[str, tuple[JsonValue, ...]]
+) -> tuple[list[str], list[str]]:
     """审计单个 TEMPLATE 节点，返回 (恒硬违规, 按 strict 分级违规)。"""
     text = content_source().templates.get(ref_name(impl.template))
     if text is None:
@@ -32,7 +37,6 @@ def _audit(flow: Flow, node: Node, impl: TemplateImpl) -> tuple[list[str], list[
         variables = extract_vars(text)
     except ValueError as exc:
         return ([f"模板语法错误: {exc}"], [])
-    schema_set = build_schema_set(flow)
     graded: list[str] = []
     for var in variables:
         for err in check_expr(guard_expr(var), node.reads, schema_set):
@@ -43,11 +47,15 @@ def _audit(flow: Flow, node: Node, impl: TemplateImpl) -> tuple[list[str], list[
 def check(flow: Flow) -> tuple[ValidationError, ...]:
     """规则 8 硬通道：内容/语法恒硬 + strict 分级违规。"""
     errors: list[ValidationError] = []
-    for node in flow.nodes:
+    nodes = [n for n in flow.nodes if n.type == "TEMPLATE"]
+    if not nodes:
+        return ()
+    schema_set = build_schema_set(flow)
+    for node in nodes:
         impl = node.impl
-        if node.type != "TEMPLATE" or not isinstance(impl, TemplateImpl):
+        if not isinstance(impl, TemplateImpl):
             continue
-        hard, graded = _audit(flow, node, impl)
+        hard, graded = _audit(node, impl, schema_set)
         for message in hard:
             errors.append(ValidationError(rule=8, message=message, node_id=node.id))
         if impl.strict:
@@ -65,13 +73,15 @@ def check(flow: Flow) -> tuple[ValidationError, ...]:
 def lint_check(flow: Flow) -> tuple[LintWarning, ...]:
     """规则 8 软通道：非 strict 模板的变量缺失/optional 无守卫警告。"""
     warnings: list[LintWarning] = []
-    for node in flow.nodes:
+    nodes = [n for n in flow.nodes if n.type == "TEMPLATE"]
+    if not nodes:
+        return ()
+    schema_set = build_schema_set(flow)
+    for node in nodes:
         impl = node.impl
-        if node.type != "TEMPLATE" or not isinstance(impl, TemplateImpl):
+        if not isinstance(impl, TemplateImpl) or impl.strict:
             continue
-        if impl.strict:
-            continue
-        _, graded = _audit(flow, node, impl)
+        _, graded = _audit(node, impl, schema_set)
         for message in graded:
             warnings.append(
                 LintWarning(

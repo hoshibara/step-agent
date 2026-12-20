@@ -12,8 +12,14 @@ fail=0
 
 # ---- 场景词扫描 ----
 pattern='confidence|工单|审批|stage|颜色'
+# 文件级白名单：语义标注 lint 规则是唯一合法消费点（设计 §12 规则 10——
+# 校验标注矩阵必须读写标注名；其余 validator/engine 代码零容忍）
+whitelist='src/stepagent/validator/basic/r10_phase_matrix.py'
 while IFS= read -r line; do
     file=${line%%:*}
+    if [ "$file" = "$whitelist" ]; then
+        continue
+    fi
     rest=${line#*:}
     # 去掉行内注释（'#' 之后）再判定
     code=${rest%%#*}

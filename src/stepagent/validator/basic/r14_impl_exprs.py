@@ -16,6 +16,9 @@ task_schema / question_schema 的组装引用无静态语法（组装动作属�
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+from stepagent import JsonValue
 from stepagent.dsl.expr.check import check_expr
 from stepagent.dsl.flow import (
     ApiImpl,
@@ -48,7 +51,10 @@ def _uri(value: str) -> bool:
 
 
 def _content_violations(
-    flow: Flow, uri: str, kind: str, reads: tuple[str, ...]
+    uri: str,
+    kind: str,
+    reads: tuple[str, ...],
+    schema_set: Mapping[str, tuple[JsonValue, ...]],
 ) -> tuple[str, ...]:
     """模板/prompt 内容级检查：内容可得性、语法、变量 ⊆ reads。"""
     source = content_source()
@@ -62,7 +68,6 @@ def _content_violations(
         variables = extract_vars(content)
     except ValueError as exc:
         return (f"{kind} 语法错误: {exc}",)
-    schema_set = build_schema_set(flow)
     violations: list[str] = []
     for var in variables:
         for err in check_expr(guard_expr(var), reads, schema_set):
@@ -73,6 +78,12 @@ def _content_violations(
 def check(flow: Flow) -> tuple[ValidationError, ...]:
     """规则 14 检查：impl 表达式引用 ⊆ 声明。"""
     errors: list[ValidationError] = []
+    has_content_refs = any(
+        isinstance(node.impl, (EgressImpl, JudgeModelImpl)) for node in flow.nodes
+    )
+    schema_set: Mapping[str, tuple[JsonValue, ...]] = (
+        build_schema_set(flow) if has_content_refs else {}
+    )
     for node in flow.nodes:
         impl = node.impl
         if isinstance(impl, IngressImpl):
@@ -130,7 +141,7 @@ def check(flow: Flow) -> tuple[ValidationError, ...]:
                         )
                     )
             for violation in _content_violations(
-                flow, impl.template, "template", node.reads
+                impl.template, "template", node.reads, schema_set
             ):
                 errors.append(
                     ValidationError(
@@ -140,7 +151,9 @@ def check(flow: Flow) -> tuple[ValidationError, ...]:
                     )
                 )
         elif isinstance(impl, JudgeModelImpl):
-            for violation in _content_violations(flow, impl.prompt, "prompt", node.reads):
+            for violation in _content_violations(
+                impl.prompt, "prompt", node.reads, schema_set
+            ):
                 errors.append(
                     ValidationError(
                         rule=14,

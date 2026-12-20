@@ -110,13 +110,20 @@ def _navigate(schema: JsonValue, segments: tuple[str, ...]) -> JsonValue | None:
     return current
 
 
-def _mount(acc: dict[str, list[JsonValue]], writes: tuple[str, ...], schema: JsonValue) -> None:
+def _mount(
+    acc: dict[str, list[JsonValue]],
+    mounted: dict[str, set[str]],
+    node_id: str,
+    writes: tuple[str, ...],
+    schema: JsonValue,
+) -> None:
     """按挂载语义把 schema 内容挂到 writes 路径（单路径直接挂、多路径
     顶层字段名与 writes 路径一一对应拆解；拆解不出则跳过——保守）。"""
     if not writes:
         return
     if len(writes) == 1:
         acc.setdefault(writes[0], []).append(schema)
+        mounted.setdefault(node_id, set()).add(writes[0])
         return
     if not isinstance(schema, dict):
         return
@@ -126,6 +133,7 @@ def _mount(acc: dict[str, list[JsonValue]], writes: tuple[str, ...], schema: Jso
     for path in writes:
         if path in props:
             acc.setdefault(path, []).append(props[path])
+            mounted.setdefault(node_id, set()).add(path)
 
 
 _TOP_LEVEL: JsonValue = {}
@@ -138,26 +146,29 @@ def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
     ①内容挂载——JUDGE(model) output_schema / JUDGE(human)
     decision_schema / IO_WAIT reply_schema 按 writes 挂载（单路径直接
     挂、多路径顶层拆解）、API response_mapping / IO_INGRESS mapping 按
-    映射目标挂载（内容不可得不挂）；②顶层承诺兜底——每个节点每个
-    writes 路径在无内容挂载时挂空 schema（顶层必写由 writes 声明承诺、
-    子结构未知——保守要求下游守卫）。判不出即拒绝（规范 §5.2）。
+    映射目标挂载（内容不可得不挂）；②顶层承诺兜底——**按节点**判定，
+    该节点未向其某 writes 路径挂载内容时补空 schema 进并集（顶层必写
+    由 writes 声明承诺、子结构未知——保守要求下游守卫；互斥多写者
+    场景全部来源进并集，任一来源形态未知即该路径 optional，设计
+    §6.9"全部来源 schema 并集"保守判定）。判不出即拒绝（规范 §5.2）。
     """
     source = content_source()
     acc: dict[str, list[JsonValue]] = {}
+    mounted: dict[str, set[str]] = {}
     for node in flow.nodes:
         impl = node.impl
         if isinstance(impl, JudgeModelImpl):
             content = source.schemas.get(ref_name(impl.output_schema))
             if content is not None:
-                _mount(acc, node.writes, content)
+                _mount(acc, mounted, node.id, node.writes, content)
         elif isinstance(impl, JudgeHumanImpl):
             content = source.schemas.get(ref_name(impl.decision_schema))
             if content is not None:
-                _mount(acc, node.writes, content)
+                _mount(acc, mounted, node.id, node.writes, content)
         elif isinstance(impl, WaitImpl):
             content = source.schemas.get(ref_name(impl.reply_schema))
             if content is not None:
-                _mount(acc, node.writes, content)
+                _mount(acc, mounted, node.id, node.writes, content)
         elif isinstance(impl, ApiImpl):
             resp = source.schemas.get(ref_name(impl.response_schema))
             if resp is not None:
@@ -170,6 +181,7 @@ def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
                     sub = _navigate(resp, segments)
                     if sub is not None:
                         acc.setdefault(board_path, []).append(sub)
+                        mounted.setdefault(node.id, set()).add(board_path)
         elif isinstance(impl, IngressImpl):
             input_schema = source.schemas.get(ref_name(impl.input_schema))
             if input_schema is not None:
@@ -182,8 +194,10 @@ def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
                     sub = _navigate(input_schema, segments)
                     if sub is not None:
                         acc.setdefault(board_path, []).append(sub)
+                        mounted.setdefault(node.id, set()).add(board_path)
     for node in flow.nodes:
+        node_mounted = mounted.get(node.id, set())
         for written in node.writes:
-            if written not in acc:
+            if written not in node_mounted:
                 acc.setdefault(written, []).append(_TOP_LEVEL)
     return {path: tuple(contents) for path, contents in acc.items()}
