@@ -31,6 +31,7 @@ from stepagent.engine.clock import FixedClock, SystemClock
 from stepagent.persistence.records import WriteOp
 from stepagent.validator.api import RuleChecker, ValidationError
 from tests.support.builders import mk_egress, mk_flow, mk_ingress
+from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
 from tests.support.memory_store import MemoryStore
 
 
@@ -52,11 +53,12 @@ def rule_adder() -> Iterator[Callable[[RuleChecker], None]]:
 
 def _engine(store: MemoryStore | None = None) -> tuple[Engine, MemoryStore]:
     st = store or MemoryStore()
-    return Engine(store=st, registry=ExecutorRegistry(), clock=FixedClock()), st
+    executor = ScriptedExecutor(scripts={"ingress": [produced({"request": "v"})]})
+    return Engine(store=st, registry=registry_of(executor), clock=FixedClock()), st
 
 
 def _two_node_flow() -> Flow:
-    return mk_flow(mk_ingress(), mk_egress("egress", reads=("request",)))
+    return mk_flow(mk_ingress(), mk_egress("egress", reads=()))
 
 
 # ---- 协议类型 ----
@@ -244,7 +246,7 @@ async def test_cancel_finalizes_cancelled_terminal_record() -> None:
     terminal = store.terminal(iid)
     assert terminal is not None
     assert terminal.outcome == "cancelled"
-    assert terminal.unexecuted == ("egress", "ingress")
+    assert terminal.unexecuted == ("egress",)
     kinds = [entry.kind.value for entry in store.log(iid)]
     assert kinds[-1] == "instance_terminal"
     assert engine.state(iid).status == "cancelled"

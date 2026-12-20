@@ -1,133 +1,62 @@
-"""engine 门面与 Executor 协议（M2b；Tech-Design §2.5.2(3)(4)）。
+"""engine 门面（M2b；Tech-Design §2.5.2(3)）。
 
-协议归属消费方（§2.7 依赖倒置）：Executor/ExecutionContext/ExecutorOutcome/
-ExecutorRegistry 定义于 engine，executors 模块实现并反向依赖 engine。
-Engine 构造器只收 store/registry/clock——engine 不持有交互渠道引用，
-外部回复经 ``Engine.submit`` 进入（渠道侧已过 Guard 校验）；执行器产出
-（Produced）由 engine 过契约把守后写黑板——执行器不直接写黑板、不直接
-调 Store（engine 是唯一写入口，REQ-PST-007）。
+Executor 协议与执行上下文定义于 protocol.py（纯类型模块），经本模块
+再导出——对外导入面保持 §2.5.2(3)(4) 的冻结路径不变。Engine 构造器
+只收 store/registry/clock——engine 不持有交互渠道引用，外部回复经
+``Engine.submit`` 进入（渠道侧已过 Guard 校验）；执行器产出（Produced）
+由 engine 过契约把守后写黑板——执行器不直接写黑板、不直接调 Store
+（engine 是唯一写入口，REQ-PST-007）。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
-from typing import Literal, Protocol, TypeAlias
+from dataclasses import dataclass
 
 from stepagent import JsonValue
-from stepagent.dsl.flow import Flow, Node
+from stepagent.dsl.flow import Flow
+from stepagent.engine import scheduler
 from stepagent.engine.activation import FailureCode
 from stepagent.engine.clock import Clock
 from stepagent.engine.instance import Instance, InstanceStatus
-from stepagent.persistence.api import Store
-from stepagent.persistence.records import (
-    InstanceId,
-    InstanceRecord,
-    LogEntry,
-    LogKind,
-    TerminalRecord,
-    WriteOp,
+from stepagent.engine.protocol import (
+    Accepted,
+    ExecutionContext,
+    Executor,
+    ExecutorOutcome,
+    ExecutorRegistry,
+    Failed,
+    Produced,
+    Rejected,
+    RejectReason,
+    Routed,
+    SubmitOutcome,
+    Suspended,
+    TriggerEvent,
 )
+from stepagent.persistence.api import Store
+from stepagent.persistence.records import InstanceId, InstanceRecord
 from stepagent.validator.api import ValidationError, validate
 
-
-@dataclass(frozen=True)
-class TriggerEvent:
-    """触发事件（§2.5.2(4b)）：渠道 ingress 过 Guard 后调用 start 携带。"""
-
-    endpoint: str
-    payload: Mapping[str, JsonValue] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
-
-
-@dataclass(frozen=True)
-class ExecutionContext:
-    """执行器上下文：reads 快照（只含声明字段，不可变）+ 注入时钟。
-
-    error 上下文已按激活记录注入（reads 引用 error 的节点，设计 §8）。
-    """
-
-    node: Node
-    snapshot: Mapping[str, JsonValue]
-    clock: Clock
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "snapshot", MappingProxyType(dict(self.snapshot)))
-
-
-@dataclass(frozen=True)
-class Produced:
-    """产出（待契约把守后由 engine 写黑板；执行器不直接写黑板）。"""
-
-    writes: tuple[WriteOp, ...] = ()
-
-
-@dataclass(frozen=True)
-class Routed:
-    """选边结果（目标节点 id）。"""
-
-    to: str
-
-
-@dataclass(frozen=True)
-class Suspended:
-    """挂起请求（request 为派发材料；engine 签发凭证并等待外部回复）。"""
-
-    request: Mapping[str, JsonValue] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "request", MappingProxyType(dict(self.request)))
-
-
-@dataclass(frozen=True)
-class Failed:
-    """失败（走 on_failure 通道；code 枚举见 §2.5.2(4)）。"""
-
-    code: FailureCode
-    message: str = ""
-
-
-ExecutorOutcome: TypeAlias = Produced | Routed | Suspended | Failed
-
-
-class Executor(Protocol):
-    """八种执行器的统一协议：快照进、四种结果出（REQ-EXE-001/002/003）。"""
-
-    async def execute(self, ctx: ExecutionContext) -> ExecutorOutcome: ...
-
-
-class ExecutorRegistry:
-    """节点类型 → 执行器绑定表（组合根第二层注入的载体）。"""
-
-    def __init__(self, bindings: Mapping[str, Executor] | None = None) -> None:
-        self._bindings: dict[str, Executor] = dict(bindings or {})
-
-    def bind(self, node_type: str, executor: Executor) -> None:
-        self._bindings[node_type] = executor
-
-    def get(self, node_type: str) -> Executor | None:
-        return self._bindings.get(node_type)
-
-
-RejectReason = Literal["credential_invalid", "generation_stale", "instance_terminated"]
-
-
-@dataclass(frozen=True)
-class Accepted:
-    """回填被接受（已按挂载语义写黑板）。"""
-
-
-@dataclass(frozen=True)
-class Rejected:
-    """回填拒收（防御性：正常流已被渠道 Guard 拦截）。"""
-
-    reason: RejectReason
-
-
-SubmitOutcome: TypeAlias = Accepted | Rejected
+__all__ = [
+    "Accepted",
+    "Engine",
+    "EngineStartError",
+    "ExecutionContext",
+    "Executor",
+    "ExecutorOutcome",
+    "ExecutorRegistry",
+    "Failed",
+    "FailureCode",
+    "InstanceState",
+    "Produced",
+    "RejectReason",
+    "Rejected",
+    "Routed",
+    "SubmitOutcome",
+    "Suspended",
+    "TriggerEvent",
+]
 
 
 @dataclass(frozen=True)
@@ -173,6 +102,8 @@ class Engine:
         inst = Instance(record, flow)
         inst.status = "running"
         self._instances[instance_id] = inst
+        scheduler.activate_control(inst, endpoint.id, None)
+        await scheduler.run(self._store, self._registry, self._clock, inst)
         return instance_id
 
     async def submit(
@@ -185,9 +116,15 @@ class Engine:
         if inst.is_terminal():
             return Rejected("instance_terminated")
         cred = inst.credentials.get(credential_id)
-        if cred is None or cred.status != "issued":
+        if cred is None:
             return Rejected("credential_invalid")
-        raise NotImplementedError  # 落地随调度内核交付（tasks.md 6.2）
+        if cred.status == "invalidated":
+            if cred.reason == "refreshed":
+                return Rejected("generation_stale")
+            return Rejected("credential_invalid")
+        return await scheduler.land_submission(
+            self._store, self._registry, self._clock, inst, cred, payload
+        )
 
     async def cancel(self, instance_id: InstanceId) -> None:
         """实例级强取消：激活与等待全撤销、凭证作废、CANCELLED 第三终态。"""
@@ -196,22 +133,7 @@ class Engine:
             raise KeyError(f"实例不存在: {instance_id}")
         if inst.is_terminal():
             return
-        inst.activation.clear()
-        inst.outcome = "cancelled"
-        inst.status = "cancelled"
-        now = self._clock.now()
-        await self._store.finalize(
-            TerminalRecord(
-                instance_id=instance_id,
-                outcome="cancelled",
-                unexecuted=inst.unexecuted(),
-                at=now,
-            )
-        )
-        await self._store.append_log(
-            instance_id,
-            LogEntry(LogKind.INSTANCE_TERMINAL, None, {"outcome": "cancelled"}, now),
-        )
+        await scheduler.cancel_instance(self._store, self._clock, inst)
 
     async def recover(self) -> tuple[InstanceId, ...]:
         """崩溃恢复：日志重放重建调度状态（M3b 交付，tasks.md 8.1）。"""
