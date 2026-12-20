@@ -10,4 +10,5 @@ from stepagent.validator.basic import (  # noqa: F401
     r05_judge_budget,
     r06_idempotency_key,
     r07_router_expr,
+    r08_template_vars,
 )

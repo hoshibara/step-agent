@@ -88,7 +88,7 @@ def load_content_source(
     return ContentSource(schemas, templates, prompts)
 
 
-def _ref_name(uri: str) -> str:
+def ref_name(uri: str) -> str:
     try:
         return parse_ref(uri).name
     except DslError:
@@ -126,30 +126,38 @@ def _mount(acc: dict[str, list[JsonValue]], writes: tuple[str, ...], schema: Jso
             acc.setdefault(path, []).append(props[path])
 
 
+_TOP_LEVEL: JsonValue = {}
+
+
 def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
     """组装 SchemaSet：挂载路径 → 该路径全部来源 schema 的并集。
 
-    供 check_expr 的 optional 保守判定与模板变量守卫检查消费；内容
-    不可得的引用不挂载（下游引用按 optional 处理——判不出即拒绝）。
+    供 check_expr 的 optional 保守判定与模板变量守卫检查消费。两层：
+    ①内容挂载——JUDGE(model) output_schema / JUDGE(human)
+    decision_schema / IO_WAIT reply_schema 按 writes 挂载（单路径直接
+    挂、多路径顶层拆解）、API response_mapping / IO_INGRESS mapping 按
+    映射目标挂载（内容不可得不挂）；②顶层承诺兜底——每个节点每个
+    writes 路径在无内容挂载时挂空 schema（顶层必写由 writes 声明承诺、
+    子结构未知——保守要求下游守卫）。判不出即拒绝（规范 §5.2）。
     """
     source = content_source()
     acc: dict[str, list[JsonValue]] = {}
     for node in flow.nodes:
         impl = node.impl
         if isinstance(impl, JudgeModelImpl):
-            content = source.schemas.get(_ref_name(impl.output_schema))
+            content = source.schemas.get(ref_name(impl.output_schema))
             if content is not None:
                 _mount(acc, node.writes, content)
         elif isinstance(impl, JudgeHumanImpl):
-            content = source.schemas.get(_ref_name(impl.decision_schema))
+            content = source.schemas.get(ref_name(impl.decision_schema))
             if content is not None:
                 _mount(acc, node.writes, content)
         elif isinstance(impl, WaitImpl):
-            content = source.schemas.get(_ref_name(impl.reply_schema))
+            content = source.schemas.get(ref_name(impl.reply_schema))
             if content is not None:
                 _mount(acc, node.writes, content)
         elif isinstance(impl, ApiImpl):
-            resp = source.schemas.get(_ref_name(impl.response_schema))
+            resp = source.schemas.get(ref_name(impl.response_schema))
             if resp is not None:
                 for resp_field, board_path in impl.response_mapping.items():
                     try:
@@ -161,7 +169,7 @@ def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
                     if sub is not None:
                         acc.setdefault(board_path, []).append(sub)
         elif isinstance(impl, IngressImpl):
-            input_schema = source.schemas.get(_ref_name(impl.input_schema))
+            input_schema = source.schemas.get(ref_name(impl.input_schema))
             if input_schema is not None:
                 for msg_field, board_path in impl.mapping.items():
                     try:
@@ -172,4 +180,8 @@ def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
                     sub = _navigate(input_schema, segments)
                     if sub is not None:
                         acc.setdefault(board_path, []).append(sub)
+    for node in flow.nodes:
+        for written in node.writes:
+            if written not in acc:
+                acc.setdefault(written, []).append(_TOP_LEVEL)
     return {path: tuple(contents) for path, contents in acc.items()}
