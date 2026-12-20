@@ -24,13 +24,10 @@ def _model_judges(flow: Flow) -> tuple[str, ...]:
     )
 
 
-def _budget_exceeded(flow: Flow) -> bool:
-    return len(_model_judges(flow)) > flow.policy.ai_nodes_max.value
-
-
 def check(flow: Flow) -> tuple[ValidationError, ...]:
     """规则 5 硬通道：schema 必填 + ai_nodes_max（severity=hard）。"""
     errors: list[ValidationError] = []
+    model_count = len(_model_judges(flow))
     for node in flow.nodes:
         if isinstance(node.impl, JudgeModelImpl) and not node.impl.output_schema:
             errors.append(
@@ -48,12 +45,14 @@ def check(flow: Flow) -> tuple[ValidationError, ...]:
                     node_id=node.id,
                 )
             )
-    if _budget_exceeded(flow) and flow.policy.ai_nodes_max.severity == "hard":
+    if model_count > flow.policy.ai_nodes_max.value and (
+        flow.policy.ai_nodes_max.severity == "hard"
+    ):
         errors.append(
             ValidationError(
                 rule=5,
                 message=(
-                    f"backend=model 的 JUDGE 数量 {len(_model_judges(flow))} 超过策略"
+                    f"backend=model 的 JUDGE 数量 {model_count} 超过策略"
                     f" ai_nodes_max={flow.policy.ai_nodes_max.value}"
                 ),
             )
@@ -63,12 +62,15 @@ def check(flow: Flow) -> tuple[ValidationError, ...]:
 
 def lint_check(flow: Flow) -> tuple[LintWarning, ...]:
     """规则 5 软通道：ai_nodes_max（severity=soft 时的 lint 警告）。"""
-    if _budget_exceeded(flow) and flow.policy.ai_nodes_max.severity == "soft":
+    model_count = len(_model_judges(flow))
+    if model_count > flow.policy.ai_nodes_max.value and (
+        flow.policy.ai_nodes_max.severity == "soft"
+    ):
         return (
             LintWarning(
                 rule=5,
                 message=(
-                    f"backend=model 的 JUDGE 数量 {len(_model_judges(flow))} 超过策略"
+                    f"backend=model 的 JUDGE 数量 {model_count} 超过策略"
                     f" ai_nodes_max={flow.policy.ai_nodes_max.value}（severity=soft）"
                 ),
             ),

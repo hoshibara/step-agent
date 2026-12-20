@@ -102,3 +102,42 @@ class Test规则7反例:
         assert len(hits) == 1
         assert "default_to" in hits[0].message
         assert hits[0].node_id == "bare_router"
+
+
+class Test规则7回归:
+    def test_非法mapping右值不致崩溃(self) -> None:
+        """评审 P2-1 回归：非法映射目标路径不挂载、validate 不抛异常。"""
+        set_content_source(ContentSource({"dup-search-resp": {"type": "object"}}, {}, {}))
+        errors = errors_of(
+            [
+                ingress(),
+                {
+                    "id": "dedup",
+                    "type": "API",
+                    "title": "取数",
+                    "reads": ["request"],
+                    "writes": ["duplicates"],
+                    "timeout": 5,
+                    "idempotent": True,
+                    "on_failure": "egress",
+                    "impl": {
+                        "endpoint": "api://ticket/search-dup",
+                        "method": "GET",
+                        "params": {"key": "request.text"},
+                        "response_schema": "schema://dup-search-resp",
+                        "response_mapping": {"items": "bad."},
+                    },
+                },
+                {
+                    "id": "dup_router",
+                    "type": "ROUTER",
+                    "title": "分支",
+                    "reads": ["duplicates"],
+                    "branches": [{"when": "exists duplicates", "to": "egress_dup"}],
+                    "default_to": "egress",
+                },
+                egress(reads=("request",)),
+                egress(node_id="egress_dup", reads=("request",)),
+            ]
+        )
+        assert isinstance(errors, tuple)

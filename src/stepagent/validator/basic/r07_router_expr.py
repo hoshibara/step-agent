@@ -20,6 +20,8 @@ from stepagent.validator.content import build_schema_set
 def check(flow: Flow) -> tuple[ValidationError, ...]:
     """规则 7 检查：default_to 缺失与表达式静态校验失败。"""
     errors: list[ValidationError] = []
+    if not any(node.type == "ROUTER" for node in flow.nodes):
+        return ()
     schema_set = build_schema_set(flow)
     for node in flow.nodes:
         if node.type != "ROUTER":

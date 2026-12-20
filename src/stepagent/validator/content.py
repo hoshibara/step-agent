@@ -4,7 +4,8 @@ validator 的内容级校验（optional 守卫判定、模板/prompt 变量提�
 impl 引用的具体内容；dsl 不持有注册表（refs.py 契约——索引由宿主/
 validator 组装）。模块级单例 + set/clear：宿主装载流程时注册一次，
 引擎启动强制校验时不感知内容源。内容不可得时消费方按保守方向处理
-（判不出即拒绝，规范 §5.2）。
+（判不出即拒绝，规范 §5.2）。约定：装载期单线程注册（宿主启动装配
+阶段完成 set，校验阶段只读），不加锁。
 
 SchemaSet 组装（挂载语义，设计规则 9）：键为黑板挂载路径，值为该路径
 挂载 schema 集的并集——JUDGE(model) output_schema / JUDGE(human)
@@ -153,6 +154,7 @@ def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
                 for resp_field, board_path in impl.response_mapping.items():
                     try:
                         segments = parse_path(resp_field)
+                        parse_path(board_path)
                     except ValueError:
                         continue
                     sub = _navigate(resp, segments)
@@ -164,6 +166,7 @@ def build_schema_set(flow: Flow) -> dict[str, tuple[JsonValue, ...]]:
                 for msg_field, board_path in impl.mapping.items():
                     try:
                         segments = parse_path(msg_field)
+                        parse_path(board_path)
                     except ValueError:
                         continue
                     sub = _navigate(input_schema, segments)
