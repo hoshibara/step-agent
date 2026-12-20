@@ -94,7 +94,7 @@ _NODES: tuple[Node, ...] = (
         id="route",
         type="ROUTER",
         title="分流",
-        reads=("verdict_final",),
+        reads=("verdict_final.confidence",),
         branches=(
             Branch(when="verdict_final.confidence < 0.7", to="wait_clarify"),
             Branch(when="verdict_final.confidence >= 0.99", to="notify"),
@@ -170,8 +170,10 @@ _NODES: tuple[Node, ...] = (
 _FLOW = Flow(nodes=_NODES, policy=_policy())
 
 # 期望边全集——按设计 §3.1 语义手工逐节点展开：
-# 数据依赖（writes 为下游 reads 的相同或祖先路径）8 条 + 控制引用
-# （on_failure×6 / branches×2 / default_to×1 / on_timeout×2）11 条。
+# 数据依赖（writes 为下游 reads 的相同或祖先路径）8 条——其中
+# human_review→route 为前缀匹配形态（writes verdict_final 是 reads
+# verdict_final.confidence 的祖先）+ 控制引用（on_failure×6 /
+# branches×2 / default_to×1 / on_timeout×2）11 条。
 _EXPECTED_EDGES: tuple[Edge, ...] = (
     Edge("ingress", "enrich", "data"),
     Edge("ingress", "wait_clarify", "data"),
@@ -254,7 +256,8 @@ class Test角标渲染一致:
 
     def test_角标次数等于节点声明值(self) -> None:
         judge = next(n for n in _NODES if n.id == "judge")
-        badge = render(_FLOW).nodes[2].retry_badge
+        view = next(n for n in render(_FLOW).nodes if n.id == "judge")
+        badge = view.retry_badge
         assert judge.retry is not None
         assert badge is not None
         assert badge.count == judge.retry
@@ -298,5 +301,6 @@ class Test零调度参与:
         )
         before = dataclasses.asdict(runtime)
         data = render(_FLOW, runtime)
-        assert data.nodes[1].reads_ready is True
+        enrich = next(n for n in data.nodes if n.id == "enrich")
+        assert enrich.reads_ready is True
         assert dataclasses.asdict(runtime) == before
