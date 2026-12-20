@@ -44,6 +44,16 @@ def _rejected(code: str, detail: str) -> GuardResult:
     return GuardResult("rejected", _REJECT_FORMAT.format(code=code, detail=detail))
 
 
+def _as_schema(value: JsonValue) -> bool | Mapping[str, JsonValue] | None:
+    """schema 边界收窄：JsonValue 联合中仅布尔与对象是合法 schema 形态
+    （jsonschema check_schema/Validator 的参数契约）；其余形态非法。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, Mapping):
+        return value
+    return None
+
+
 class SchemaGuard:
     """schema 注册表 + Draft 2020-12 校验（Guard 协议实现）。
 
@@ -63,11 +73,14 @@ class SchemaGuard:
         schema = self._schemas.get(ref.name)
         if schema is None:
             return _rejected("schema_unknown", ref.name)
+        narrowed = _as_schema(schema)
+        if narrowed is None:
+            return _rejected("schema_invalid", "schema 必须为对象或布尔形态")
         try:
-            Draft202012Validator.check_schema(schema)
+            Draft202012Validator.check_schema(narrowed)
         except SchemaError as exc:
             return _rejected("schema_invalid", exc.message)
-        validator = Draft202012Validator(schema)
+        validator = Draft202012Validator(narrowed)
         error = next(iter(validator.iter_errors(_plain(payload))), None)
         if error is not None:
             return _rejected("schema_violation", f"{error.json_path}: {error.message}")
