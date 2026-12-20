@@ -11,7 +11,8 @@
   拒收）→ ``Engine.submit``。不合规提交不触碰引擎（REQ-CHN-001/002/
   003）；引擎 Rejected 原因透传渠道侧并回流 gate（自适应学习）。
 - dispatch：挂起任务派发（收发记录可断言——M2 fake 端口的正式化承接）。
-- send：终点消息单发基座（内部重试三态为任务组 11.3 交付）。
+- send：终点消息发送——内部重试在此层（注入 sleeper 的确定性退避），
+  三态 delivered/exhausted/unsupported_dedup（REQ-CHN-005）。
 
 契约校验三层分工（§2.5.2(4a)）：Guard 决定提交是否到达引擎，engine
 决定是否落盘——本层不重复引擎的写黑板最终校验。
@@ -19,7 +20,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -42,6 +44,29 @@ from stepagent.executors.io_port import (
     TaskPayload,
 )
 from stepagent.persistence.records import InstanceId
+
+
+class SendTransport(Protocol):
+    """单次投递通道（适配器承载——memory 脚本化、webhook httpx 出站）。"""
+
+    async def deliver(self, message: OutboundMessage) -> bool: ...
+
+
+class _NullTransport:
+    """缺省通道：无外部投递目标，声明成功（组合根注入真实通道）。"""
+
+    async def deliver(self, message: OutboundMessage) -> bool:
+        return True
+
+
+_BACKOFF_SECONDS: tuple[float, ...] = (0.1, 0.5, 2.0)
+
+
+def _backoff(attempt: int) -> float:
+    """确定性退避（attempt 为刚失败的第 n 次尝试，从 1 起；按表取第
+    attempt 项、超出表长取末值——退避序列全表固定，测试可断言）。"""
+    return _BACKOFF_SECONDS[min(attempt - 1, len(_BACKOFF_SECONDS) - 1)]
+
 
 _INGRESS_REJECT_FORMAT = "ingress.rejected/{code}: {detail}"
 
@@ -132,10 +157,22 @@ class DefaultChannel:
         gate: DedupGate,
         *,
         routes: Mapping[str, IngressRoute] | None = None,
+        transport: SendTransport | None = None,
+        send_max_attempts: int = 3,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+        supports_dedup: bool = True,
     ) -> None:
         self._engine = engine
         self._guard = guard
         self._gate = gate
+        self._transport: SendTransport = (
+            transport if transport is not None else _NullTransport()
+        )
+        self._send_max_attempts = send_max_attempts if send_max_attempts >= 1 else 1
+        self._sleep: Callable[[float], Awaitable[None]] = (
+            sleep if sleep is not None else asyncio.sleep
+        )
+        self._supports_dedup = supports_dedup
         self._routes: dict[str, IngressRoute] = dict(routes or {})
         self._seen_keys: set[str] = set()
         self._ingress_log: list[RawEvent] = []
@@ -200,13 +237,26 @@ class DefaultChannel:
         self._dispatch_log.append(task)
 
     async def send(self, message: OutboundMessage) -> SendResult:
-        """终点消息发送（单发基座；内部重试三态为任务组 11.3 交付）。"""
+        """终点消息发送；内部重试在此层，耗尽或渠道不支持去重交回引擎
+        （REQ-CHN-005；设计 §6.3）。渠道故障（投递异常）按失败处理，
+        不抛异常；退避等待经注入 sleeper（测试用 no-op——禁真实时钟，
+        REQ-DFX-004）。渠道声明不支持去重直接返回 unsupported_dedup
+        （REQ-EXE-021：引擎走 on_failure）。"""
+        if not self._supports_dedup:
+            return "unsupported_dedup"
         self._send_log.append(message)
-        return "delivered" if await self._deliver(message) else "exhausted"
-
-    async def _deliver(self, message: OutboundMessage) -> bool:
-        """单次投递钩子（适配器覆写或注入传输通道）。"""
-        return True
+        attempt = 0
+        while attempt < self._send_max_attempts:
+            attempt += 1
+            try:
+                delivered = await self._transport.deliver(message)
+            except Exception:
+                delivered = False
+            if delivered:
+                return "delivered"
+            if attempt < self._send_max_attempts:
+                await self._sleep(_backoff(attempt))
+        return "exhausted"
 
     @property
     def ingress_events(self) -> tuple[RawEvent, ...]:
@@ -220,5 +270,5 @@ class DefaultChannel:
 
     @property
     def sent_messages(self) -> tuple[OutboundMessage, ...]:
-        """出站消息记录（含重试，任务组 11.3 起）。"""
+        """出站消息记录（每次 send 调用一条；投递/重试细节由通道观测）。"""
         return tuple(self._send_log)

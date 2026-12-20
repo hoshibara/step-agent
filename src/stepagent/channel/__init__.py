@@ -3,6 +3,7 @@
 from stepagent.channel.api import (
     DefaultChannel,
     IngressRoute,
+    SendTransport,
     SubmissionOutcome,
     SubmittingEngine,
     ingress_route,
@@ -15,6 +16,7 @@ __all__ = [
     "DefaultChannel",
     "IngressRoute",
     "SchemaGuard",
+    "SendTransport",
     "SubmissionOutcome",
     "SubmittingEngine",
     "ingress_route",
