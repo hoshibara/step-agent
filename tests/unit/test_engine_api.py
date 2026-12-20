@@ -11,12 +11,12 @@ import dataclasses
 from collections.abc import Callable, Iterator, Mapping
 
 import pytest
-from tests.support.builders import mk_egress, mk_flow, mk_ingress, mk_wait
+from tests.support.builders import mk_egress, mk_flow, mk_ingress, mk_node, mk_wait
 from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
 from tests.support.memory_store import MemoryStore
 
 from stepagent import JsonValue
-from stepagent.dsl.flow import Flow
+from stepagent.dsl.flow import Flow, IngressImpl
 from stepagent.engine.api import (
     Accepted,
     Engine,
@@ -33,7 +33,13 @@ from stepagent.engine.api import (
 )
 from stepagent.engine.clock import FixedClock, SystemClock
 from stepagent.persistence.api import Store
-from stepagent.persistence.records import WriteOp
+from stepagent.persistence.records import (
+    CredentialRecord,
+    InstanceRecord,
+    LogEntry,
+    LogKind,
+    WriteOp,
+)
 from stepagent.validator.api import RuleChecker, ValidationError
 
 
@@ -299,7 +305,10 @@ class _SnapshotRecorder(ScriptedExecutor):
 
 
 async def _start_with_recorder(
-    flow: Flow, executor: ScriptedExecutor, payload: Mapping[str, JsonValue]
+    flow: Flow,
+    executor: ScriptedExecutor,
+    payload: Mapping[str, JsonValue],
+    endpoint: str = "ingress",
 ) -> tuple[str, Store]:
     registry = ExecutorRegistry()
     for node_type in (
@@ -307,7 +316,7 @@ async def _start_with_recorder(
     ):
         registry.bind(node_type, executor)
     engine = Engine(store=MemoryStore(), registry=registry, clock=FixedClock())
-    iid = await engine.start(flow, TriggerEvent(endpoint="ingress", payload=payload))
+    iid = await engine.start(flow, TriggerEvent(endpoint=endpoint, payload=payload))
     return iid, engine._store
 
 
@@ -364,3 +373,133 @@ async def test_context_delivers_instance_id_and_generation() -> None:
     assert captured["generation"] == "1"
     creds = await store.load_credentials(iid)
     assert any(c.credential_id == f"{iid}:w:1" for c in creds)
+
+
+async def test_ingress_snapshot_escaped_left_value() -> None:
+    """转义左值（\\. 还原字面点段）按字面键导航载荷（评审 S-3①）。"""
+    node = mk_node(
+        "ingress",
+        "IO_INGRESS",
+        writes=("request",),
+        impl=IngressImpl(
+            channel="channel://t",
+            input_schema="schema://in",
+            mapping={"msg\\.body": "request.text"},
+        ),
+    )
+    flow = mk_flow(node, mk_egress("egress", reads=("request",)))
+    executor = _SnapshotRecorder()
+    await _start_with_recorder(flow, executor, {"msg.body": "hi"})
+    assert executor.ingress_snapshots["ingress"] == {"msg\\.body": "hi"}
+
+
+async def test_multi_endpoint_ingress_no_cross_contamination() -> None:
+    """多端点互不掺杂：触发其一，另一端点不执行（评审 S-3③）。"""
+    first = mk_node(
+        "in_a",
+        "IO_INGRESS",
+        writes=("request",),
+        impl=IngressImpl(
+            channel="channel://t", input_schema="schema://in", mapping={"msg.body": "request.text"}
+        ),
+    )
+    second = mk_node(
+        "in_b",
+        "IO_INGRESS",
+        writes=("other",),
+        impl=IngressImpl(
+            channel="event://t",
+            input_schema="schema://in",
+            mapping={"msg.body": "other.text"},
+        ),
+    )
+    flow = mk_flow(
+        first,
+        second,
+        mk_egress("egress", reads=("request",)),
+        mk_egress("egress_b", reads=("other",)),
+    )
+    executor = _SnapshotRecorder()
+    await _start_with_recorder(flow, executor, {"msg": {"body": "hi"}}, endpoint="in_a")
+    assert executor.ingress_snapshots["in_a"] == {"msg.body": "hi"}
+    assert "in_b" not in executor.ingress_snapshots
+
+
+async def test_refresh_redispatch_delivers_generation_2() -> None:
+    """同 key 刷新后重派：ctx.generation 与签发凭证代际同源（评审 S-3②/S-2 回归）。"""
+    flow = mk_flow(
+        mk_ingress(),
+        mk_wait(
+            "w",
+            reads=("request",),
+            writes=("reply",),
+            on_timeout="egress_timeout",
+            on_failure="egress_error",
+            sla_seconds=100,
+        ),
+        mk_egress("egress", reads=("reply",)),
+        mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
+    )
+    store = MemoryStore()
+    clock = FixedClock()
+    await store.save_flow(flow)
+    await store.create_instance(
+        InstanceRecord(instance_id="iid-gen", flow_version=flow.version())
+    )
+    await store.write_blackboard("iid-gen", (produced({"request": "v"})).writes)
+    await store.append_log(
+        "iid-gen", LogEntry(LogKind.WRITE_EVENT, "ingress", {"path": "request"}, 0)
+    )
+    await store.append_log(
+        "iid-gen", LogEntry(LogKind.NODE_SUSPENDED, "w", {"credential_id": "iid-gen:w:1"}, 0)
+    )
+    await store.append_log(
+        "iid-gen",
+        LogEntry(
+            LogKind.CREDENTIAL_ISSUED, "w", {"credential_id": "iid-gen:w:1", "generation": 1}, 0
+        ),
+    )
+    await store.save_credential(
+        CredentialRecord(
+            credential_id="iid-gen:w:1", instance_id="iid-gen", node_id="w", generation=1
+        )
+    )
+    await store.append_log(
+        "iid-gen", LogEntry(LogKind.CONTROL_JUMP, "f", {"to": "w", "error": None}, 1)
+    )
+    await store.append_log(
+        "iid-gen",
+        LogEntry(
+            LogKind.CREDENTIAL_INVALIDATED,
+            "w",
+            {"credential_id": "iid-gen:w:1", "reason": "refreshed"},
+            1,
+        ),
+    )
+    await store.append_log(
+        "iid-gen",
+        LogEntry(
+            LogKind.CREDENTIAL_REFRESHED,
+            "w",
+            {"credential_id": "iid-gen:w:2", "generation": 2},
+            1,
+        )
+    )
+
+    captured: dict[str, str] = {}
+
+    class Capturer(ScriptedExecutor):
+        def __init__(self) -> None:
+            super().__init__(scripts={"w": [Suspended(request={})], "egress": [Produced()]})
+
+        async def execute(self, ctx: ExecutionContext) -> ExecutorOutcome:
+            if ctx.node.type == "IO_WAIT":
+                captured["generation"] = str(ctx.generation)
+                captured["instance_id"] = ctx.instance_id
+            return await super().execute(ctx)
+
+    engine = Engine(store=store, registry=registry_of(Capturer()), clock=clock)
+    await engine.recover()
+    assert captured == {"generation": "2", "instance_id": "iid-gen"}
+    assert engine.state("iid-gen").status == "running"

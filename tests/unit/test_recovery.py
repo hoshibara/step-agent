@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import pytest
 from tests.support.builders import (
     mk_api,
     mk_egress,
@@ -384,3 +385,29 @@ async def test_recovered_sla_restarts_from_recovery_time() -> None:
     await recovered_engine.pump()
     assert recovered_engine.state(iid).status == "success"
     assert second.calls_of("egress_timeout") == 1
+
+
+async def test_ingress_crash_window_fails_terminal() -> None:
+    """ingress 崩溃窗口（载荷不可重取）→ 恢复不重放，实例失败终态（评审 S-1）。"""
+    flow = mk_flow(mk_ingress(), mk_egress("egress", reads=("request",)))
+    store = MemoryStore()
+    clock = FixedClock()
+    await store.save_flow(flow)
+    await store.create_instance(
+        InstanceRecord(instance_id="iid-g", flow_version=flow.version())
+    )
+    await store.append_log("iid-g", LogEntry(LogKind.NODE_STARTED, "ingress", None, 0))
+
+    executor = ScriptedExecutor(scripts={"ingress": [produced({"request": "v"})]})
+    engine = _engine_with(executor, store, clock)
+    recovered = await engine.recover()
+    assert recovered == ()
+    assert executor.calls_of("ingress") == 0
+    # 终态落盘但已终态实例不进引擎内存（与"已终态跳过恢复"同构）
+    with pytest.raises(KeyError):
+        engine.state("iid-g")
+    terminal = store.terminal("iid-g")
+    assert terminal is not None
+    assert terminal.outcome == "failure"
+    # ingress 记为 fail（已收束），下游 egress 保持未执行
+    assert terminal.unexecuted == ("egress",)

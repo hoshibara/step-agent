@@ -163,8 +163,17 @@ def activate_control(inst: Instance, nid: str, error: ErrorContext | None) -> st
     （至多一次执行，设计 §3.1）。
     """
     st = inst.node_state[nid]
-    if st in ("inact", "act"):
+    if st == "inact":
         inst.activation[nid] = ActivationRecord(kind="control", error=error)
+        inst.node_state[nid] = "act"
+        return "activated"
+    if st == "act":
+        # 重激活继承旧代际：act 态已可能携带历史代际（susp → refresh →
+        # 重派前的跳转），重置为 1 会让后续凭证 id 与已作废的历史凭证
+        # 冲突（generation_stale 防御失效）。
+        old = inst.activation.get(nid)
+        gen = old.generation if old is not None else 1
+        inst.activation[nid] = ActivationRecord(kind="control", error=error, generation=gen)
         inst.node_state[nid] = "act"
         return "activated"
     if st == "susp":

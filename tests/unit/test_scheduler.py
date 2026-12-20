@@ -13,6 +13,7 @@ from tests.support.builders import (
     mk_ingress,
     mk_judge_human,
     mk_router,
+    mk_wait,
 )
 from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
 from tests.support.memory_store import MemoryStore
@@ -481,3 +482,32 @@ async def test_unregistered_executor_is_infra_failure() -> None:
     failed = next(e for e in store.log(iid) if e.kind.value == "node_failed")
     assert failed.node_id == "egress"
     assert _detail(failed.detail)["code"] == "infra_failure"
+
+
+def test_activate_control_act_state_inherits_generation() -> None:
+    """act 态重激活继承旧代际（评审 S-2）：refresh 后再跳转不重置为 1。
+
+    前置：susp → refresh（gen2, act 态）→ 第三次跳转命中 act 分支——
+    代际若重置为 1，后续凭证 id 与已作废的历史 gen1 凭证冲突，
+    generation_stale 防御失效（旧凭证 id 复活为 issued）。
+    """
+    inst = _mk_instance(
+        mk_ingress(),
+        mk_wait(
+            "w",
+            reads=("request",),
+            writes=("reply",),
+            on_timeout="egress_timeout",
+            on_failure="egress_error",
+        ),
+        mk_egress("egress", reads=("reply",)),
+    )
+    scheduler.activate_control(inst, "w", None)
+    assert inst.activation["w"].generation == 1
+    # 模拟挂起 + 同 key 刷新（jump 对 susp 态的 refresh 语义）
+    inst.node_state["w"] = "susp"
+    assert scheduler.activate_control(inst, "w", None) == "refreshed"
+    assert inst.activation["w"].generation == 2
+    # 第三次跳转命中 act 分支：继承 gen2，不重置为 1
+    assert scheduler.activate_control(inst, "w", None) == "activated"
+    assert inst.activation["w"].generation == 2

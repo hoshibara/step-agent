@@ -170,6 +170,17 @@ async def recover_instance(
     for nid in sorted(inst.nodes):
         state = inst.node_state[nid]
         node = inst.nodes[nid]
+        if node.type == "IO_INGRESS" and state in ("act", "exec"):
+            # 触发载荷不落盘（渠道域资产，每实例仅一次触发）——恢复不重放
+            # ingress（消息不可重取），实例以失败终态收束：ingress 无
+            # on_failure 且下游永不就绪，终态是唯一可观察的出口（§6.2
+            # "收不到 = 流程不启动"的恢复对应物）。
+            inst.node_state[nid] = "fail"
+            inst.warnings.append(
+                f"触发端点 {nid} 崩溃于执行窗口，载荷不可重取——实例以失败终态收束"
+            )
+            await scheduler.finalize_instance(store, clock, inst, "failure")
+            return None
         if state == "exec":
             if _is_idempotent(node):
                 inst.node_state[nid] = "act"
