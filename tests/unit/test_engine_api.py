@@ -252,12 +252,6 @@ async def test_cancel_finalizes_cancelled_terminal_record() -> None:
     assert engine.state(iid).status == "cancelled"
 
 
-async def test_recover_not_implemented_before_recovery_module() -> None:
-    engine, _ = _engine()
-    with pytest.raises(NotImplementedError):
-        await engine.recover()
-
-
 def test_accepted_rejected_shapes() -> None:
     assert Accepted() == Accepted()
     assert Rejected(reason="generation_stale").reason == "generation_stale"

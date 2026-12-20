@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from stepagent import JsonValue
 from stepagent.dsl.flow import Flow
-from stepagent.engine import scheduler
+from stepagent.engine import recovery, scheduler
 from stepagent.engine.activation import FailureCode
 from stepagent.engine.clock import Clock
 from stepagent.engine.instance import Instance, InstanceStatus
@@ -144,8 +144,25 @@ class Engine:
             await scheduler.pump_instance(self._store, self._registry, self._clock, inst)
 
     async def recover(self) -> tuple[InstanceId, ...]:
-        """崩溃恢复：日志重放重建调度状态（M3b 交付，tasks.md 8.1）。"""
-        raise NotImplementedError("崩溃恢复随 recovery 模块交付（tasks.md 8.1）")
+        """崩溃恢复：经 list_pending_instances 枚举，日志重放重建调度状态。
+
+        已终态实例跳过（instance_terminal 日志）；恢复后调度重启
+        （§2.4.3(h) 恢复流程）。
+        """
+        pending = await self._store.list_pending_instances()
+        recovered: list[InstanceId] = []
+        for instance_id in sorted(pending):
+            if instance_id in self._instances:
+                continue
+            inst = await recovery.recover_instance(
+                self._store, self._registry, self._clock, instance_id
+            )
+            if inst is None:
+                continue
+            self._instances[instance_id] = inst
+            await scheduler.run(self._store, self._registry, self._clock, inst)
+            recovered.append(instance_id)
+        return tuple(recovered)
 
     def state(self, instance_id: InstanceId) -> InstanceState:
         """只读状态查询。"""
