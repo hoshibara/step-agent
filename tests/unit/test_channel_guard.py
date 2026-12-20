@@ -7,26 +7,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import replace
 
-from tests.support.builders import (
-    mk_egress,
-    mk_flow,
-    mk_ingress,
-    mk_judge_human,
-    mk_wait,
-)
-from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
+from tests.support.builders import mk_egress, mk_flow, mk_ingress
+from tests.support.channel_harness import EngineSpy, human_flow, make_engine, wait_flow
 from tests.support.memory_store import MemoryStore
 
 from stepagent import JsonValue
 from stepagent.channel.api import DefaultChannel, SubmissionOutcome, ingress_route
+from stepagent.channel.dedup import DedupGate
 from stepagent.channel.guard import SchemaGuard
-from stepagent.dsl.flow import Flow
-from stepagent.engine.api import Engine, SubmitOutcome, TriggerEvent
-from stepagent.engine.clock import FixedClock
-from stepagent.engine.protocol import Suspended
+from stepagent.engine.api import TriggerEvent
 from stepagent.executors.io_port import Channel, GuardResult, RawEvent
 from stepagent.persistence.records import InstanceId
 
@@ -55,90 +46,36 @@ _SCHEMAS: dict[str, JsonValue] = {
 }
 
 
-class EngineSpy:
-    """提交入口 spy：记录引擎触碰（拦截断言的零调用证据）。"""
-
-    def __init__(self, engine: Engine) -> None:
-        self._engine = engine
-        self.start_calls: list[str] = []
-        self.submit_calls: list[str] = []
-
-    async def start(self, flow: Flow, trigger: TriggerEvent) -> InstanceId:
-        self.start_calls.append(trigger.endpoint)
-        return await self._engine.start(flow, trigger)
-
-    async def submit(
-        self, credential_id: str, payload: Mapping[str, JsonValue]
-    ) -> SubmitOutcome:
-        self.submit_calls.append(credential_id)
-        return await self._engine.submit(credential_id, payload)
-
-
-def _engine() -> tuple[Engine, MemoryStore]:
-    executor = ScriptedExecutor(
-        scripts={
-            "ingress": [produced({"request": "v"})],
-            "w": [Suspended(request={})],
-            "h": [Suspended(request={})],
-        }
-    )
-    store = MemoryStore()
-    return Engine(store=store, registry=registry_of(executor), clock=FixedClock()), store
-
-
 def _ingress_channel(
     endpoint: str = "ep", dedup_key: str | None = None
 ) -> tuple[DefaultChannel, EngineSpy]:
-    engine, _store = _engine()
+    engine, _store = make_engine()
     spy = EngineSpy(engine)
     flow = mk_flow(mk_ingress(), mk_egress("out", reads=("request",)))
     route = replace(ingress_route(flow, "ingress"), dedup_key=dedup_key)
-    channel = DefaultChannel(spy, SchemaGuard(_SCHEMAS), routes={endpoint: route})
+    channel = DefaultChannel(
+        spy, SchemaGuard(_SCHEMAS), DedupGate(), routes={endpoint: route}
+    )
     return channel, spy
 
 
 async def _suspended_wait_channel(
 ) -> tuple[DefaultChannel, EngineSpy, MemoryStore, str, InstanceId]:
     """ingress → IO_WAIT 挂起实例：返回 (渠道, spy, store, 凭证 id, 实例 id)。"""
-    engine, store = _engine()
+    engine, store = make_engine()
     spy = EngineSpy(engine)
-    flow = mk_flow(
-        mk_ingress(),
-        mk_wait(
-            "w",
-            reads=("request",),
-            writes=("reply",),
-            on_timeout="egress_timeout",
-            on_failure="egress_error",
-        ),
-        mk_egress("egress_ok", reads=("reply",)),
-        mk_egress("egress_timeout", reads=("error",)),
-        mk_egress("egress_error", reads=("error",)),
-    )
-    instance_id = await engine.start(flow, TriggerEvent(endpoint="ingress"))
-    channel = DefaultChannel(spy, SchemaGuard(_SCHEMAS))
+    instance_id = await engine.start(wait_flow(), TriggerEvent(endpoint="ingress"))
+    channel = DefaultChannel(spy, SchemaGuard(_SCHEMAS), DedupGate())
     return channel, spy, store, f"{instance_id}:w:1", instance_id
 
 
 async def _suspended_human_channel() -> tuple[DefaultChannel, EngineSpy, str]:
     """JUDGE(human) 挂起实例：返回 (渠道, spy, 凭证 id)。"""
-    engine, _store = _engine()
+    engine, _store = make_engine()
     spy = EngineSpy(engine)
-    flow = mk_flow(
-        mk_ingress(),
-        mk_judge_human(
-            "h",
-            reads=("request",),
-            writes=("verdict",),
-            on_timeout="egress_timeout",
-            on_failure="egress_error",
-        ),
-        mk_egress("egress_ok", reads=("verdict",)),
-        mk_egress("egress_timeout", reads=("error",)),
-        mk_egress("egress_error", reads=("error",)),
-    )
-    instance_id = await engine.start(flow, TriggerEvent(endpoint="ingress"))
-    return DefaultChannel(spy, SchemaGuard(_SCHEMAS)), spy, f"{instance_id}:h:1"
+    instance_id = await engine.start(human_flow(), TriggerEvent(endpoint="ingress"))
+    channel = DefaultChannel(spy, SchemaGuard(_SCHEMAS), DedupGate())
+    return channel, spy, f"{instance_id}:h:1"
 
 
 # ---- ingress 通径（input_schema 拦截；REQ-EXE-010 后半）----
@@ -270,6 +207,8 @@ def test_guard_accepts_compliant_payload() -> None:
 
 
 def test_default_channel_satisfies_channel_protocol() -> None:
-    engine, _store = _engine()
-    channel: Channel = DefaultChannel(EngineSpy(engine), SchemaGuard(_SCHEMAS))
+    engine, _store = make_engine()
+    channel: Channel = DefaultChannel(
+        EngineSpy(engine), SchemaGuard(_SCHEMAS), DedupGate()
+    )
     assert channel is not None

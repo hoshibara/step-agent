@@ -7,9 +7,11 @@ from stepagent.channel.api import (
     SubmittingEngine,
     ingress_route,
 )
+from stepagent.channel.dedup import DedupGate
 from stepagent.channel.guard import SchemaGuard
 
 __all__ = [
+    "DedupGate",
     "DefaultChannel",
     "IngressRoute",
     "SchemaGuard",

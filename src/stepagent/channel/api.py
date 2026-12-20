@@ -6,10 +6,10 @@
 - ingress 通径：RawEvent → 路由表 → Guard(input_schema) → dedup_key 去重
   → ``Engine.start``。不合规事件按渠道固定格式回执并丢弃（流程不启动，
   REQ-EXE-010 后半；错误格式由 channel 定义，引擎不参与）。
-- 回复通径 submit_reply：凭证 id（含代际段）+ schema_ref + payload →
-  Guard(reply/decision_schema) → ``Engine.submit``。不合规提交在 Guard
-  拒收，不触碰引擎（REQ-CHN-001）；凭证代际去重与实例终止拒收见
-  dedup.py（任务组 11.2 接入 gate）。
+- 回复通径 submit_reply：凭证 id（含代际段）+ schema_ref + 表单内容
+  → Guard(reply/decision_schema) → DedupGate（凭证代际去重/实例终止
+  拒收）→ ``Engine.submit``。不合规提交不触碰引擎（REQ-CHN-001/002/
+  003）；引擎 Rejected 原因透传渠道侧并回流 gate（自适应学习）。
 - dispatch：挂起任务派发（收发记录可断言——M2 fake 端口的正式化承接）。
 - send：终点消息单发基座（内部重试三态为任务组 11.3 交付）。
 
@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from stepagent import JsonValue
+from stepagent.channel.dedup import DedupGate
 from stepagent.dsl.flow import Flow, IngressImpl
 from stepagent.dsl.path import parse_path
 from stepagent.engine.api import (
@@ -87,7 +88,7 @@ class SubmissionOutcome:
     为引擎裁决（Rejected 原因透传渠道侧，REQ-CHN-002）。"""
 
     outcome: Literal["accepted", "rejected"]
-    origin: Literal["guard", "engine"]
+    origin: Literal["guard", "dedup", "engine"]
     reason: str | None = None
 
 
@@ -128,11 +129,13 @@ class DefaultChannel:
         self,
         engine: SubmittingEngine,
         guard: Guard,
+        gate: DedupGate,
         *,
         routes: Mapping[str, IngressRoute] | None = None,
     ) -> None:
         self._engine = engine
         self._guard = guard
+        self._gate = gate
         self._routes: dict[str, IngressRoute] = dict(routes or {})
         self._seen_keys: set[str] = set()
         self._ingress_log: list[RawEvent] = []
@@ -181,13 +184,19 @@ class DefaultChannel:
         verdict = self._guard.check(schema_ref, payload)
         if verdict.outcome == "rejected":
             return SubmissionOutcome("rejected", "guard", verdict.reason)
+        reason = self._gate.check(credential_id)
+        if reason is not None:
+            return SubmissionOutcome("rejected", "dedup", reason)
         outcome = await self._engine.submit(credential_id, {mount: dict(payload)})
+        self._gate.observe_submission(credential_id, outcome)
         if isinstance(outcome, Accepted):
             return SubmissionOutcome("accepted", "engine", None)
         return SubmissionOutcome("rejected", "engine", outcome.reason)
 
     async def dispatch(self, task: TaskPayload) -> None:
-        """派发挂起任务/澄清问题到渠道（凭证代际维护见任务组 11.2）。"""
+        """派发挂起任务/澄清问题到渠道（凭证代际注册——同 key 重派刷新
+        活跃代，重派后到达的旧代提交按 gate 拒收，设计 §3.1）。"""
+        self._gate.observe_dispatch(task.credential_id)
         self._dispatch_log.append(task)
 
     async def send(self, message: OutboundMessage) -> SendResult:
