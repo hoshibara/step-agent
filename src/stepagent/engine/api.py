@@ -107,6 +107,7 @@ class Engine:
         await self._store.create_instance(record)
         inst = Instance(record, flow)
         inst.status = "running"
+        inst.trigger_payload = trigger.payload
         self._instances[instance_id] = inst
         scheduler.activate_control(inst, endpoint.id, None)
         await scheduler.run(self._store, self._registry, self._clock, inst)

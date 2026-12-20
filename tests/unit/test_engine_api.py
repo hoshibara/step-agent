@@ -8,7 +8,7 @@ start 强制硬校验与触发端点拒绝、实例创建落盘与确定性 id�
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 
 import pytest
 from tests.support.builders import mk_egress, mk_flow, mk_ingress, mk_wait
@@ -22,6 +22,7 @@ from stepagent.engine.api import (
     Engine,
     EngineStartError,
     ExecutionContext,
+    ExecutorOutcome,
     ExecutorRegistry,
     Failed,
     Produced,
@@ -31,6 +32,7 @@ from stepagent.engine.api import (
     TriggerEvent,
 )
 from stepagent.engine.clock import FixedClock, SystemClock
+from stepagent.persistence.api import Store
 from stepagent.persistence.records import WriteOp
 from stepagent.validator.api import RuleChecker, ValidationError
 
@@ -272,3 +274,93 @@ async def test_cancel_finalizes_cancelled_terminal_record() -> None:
 def test_accepted_rejected_shapes() -> None:
     assert Accepted() == Accepted()
     assert Rejected(reason="generation_stale").reason == "generation_stale"
+
+# ---- 执行器上下文协议支撑（M4b 前置；REQ-EXE-010/075）----
+
+
+def test_execution_context_defaults_compatible() -> None:
+    """新字段带默认值——旧构造点（node/snapshot/clock）保持兼容。"""
+    ctx = ExecutionContext(node=mk_ingress(), snapshot={}, clock=FixedClock())
+    assert ctx.instance_id == ""
+    assert ctx.generation == 1
+
+
+class _SnapshotRecorder(ScriptedExecutor):
+    """记录各节点收到的快照（IO_INGRESS mapping 求值输入验证）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ingress_snapshots: dict[str, dict[str, JsonValue]] = {}
+
+    async def execute(self, ctx: ExecutionContext) -> ExecutorOutcome:
+        self.ingress_snapshots[ctx.node.id] = dict(ctx.snapshot)
+        self.calls.append(ctx.node.id)
+        return Produced()
+
+
+async def _start_with_recorder(
+    flow: Flow, executor: ScriptedExecutor, payload: Mapping[str, JsonValue]
+) -> tuple[str, Store]:
+    registry = ExecutorRegistry()
+    for node_type in (
+        "IO_INGRESS", "IO_EGRESS", "IO_WAIT", "API", "SCRIPT", "TEMPLATE", "JUDGE", "ROUTER"
+    ):
+        registry.bind(node_type, executor)
+    engine = Engine(store=MemoryStore(), registry=registry, clock=FixedClock())
+    iid = await engine.start(flow, TriggerEvent(endpoint="ingress", payload=payload))
+    return iid, engine._store
+
+
+async def test_ingress_snapshot_delivers_mapping_left_values() -> None:
+    """IO_INGRESS 快照 = impl.mapping 左值从触发载荷导航的字段（多端点互不掺杂）。"""
+    flow = mk_flow(mk_ingress("ingress"), mk_egress("egress", reads=("request",)))
+    executor = _SnapshotRecorder()
+    await _start_with_recorder(
+        flow, executor, {"msg": {"body": "hi", "from": "u1"}}
+    )
+    assert executor.ingress_snapshots["ingress"] == {"msg.body": "hi"}
+
+
+async def test_ingress_snapshot_skips_missing_left_values() -> None:
+    """载荷缺失的左值路径不交付（null 值与缺失可区分——已存在即交付）。"""
+    flow = mk_flow(mk_ingress("ingress"), mk_egress("egress", reads=("request",)))
+    executor = _SnapshotRecorder()
+    await _start_with_recorder(flow, executor, {"msg": {"body": None}})
+    assert executor.ingress_snapshots["ingress"] == {"msg.body": None}
+
+
+async def test_context_delivers_instance_id_and_generation() -> None:
+    """挂起执行器凭 ctx 构造确定性凭证 id（与 handle_suspended 签发同源）。"""
+    captured: dict[str, str] = {}
+
+    class Capturer(ScriptedExecutor):
+        def __init__(self) -> None:
+            super().__init__(
+                scripts={"ingress": [produced({"request": "v"})], "w": [Suspended(request={})]}
+            )
+
+        async def execute(self, ctx: ExecutionContext) -> ExecutorOutcome:
+            if ctx.node.type == "IO_WAIT":
+                captured["instance_id"] = ctx.instance_id
+                captured["generation"] = str(ctx.generation)
+                captured["node_id"] = ctx.node.id
+            return await super().execute(ctx)
+
+    flow = mk_flow(
+        mk_ingress(),
+        mk_wait(
+            "w",
+            reads=("request",),
+            writes=("reply",),
+            on_timeout="egress_timeout",
+            on_failure="egress_error",
+        ),
+        mk_egress("egress", reads=("reply",)),
+        mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
+    )
+    iid, store = await _start_with_recorder(flow, Capturer(), {})
+    assert captured["instance_id"] == iid
+    assert captured["generation"] == "1"
+    creds = await store.load_credentials(iid)
+    assert any(c.credential_id == f"{iid}:w:1" for c in creds)

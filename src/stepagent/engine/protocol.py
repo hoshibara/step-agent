@@ -36,11 +36,17 @@ class ExecutionContext:
     """执行器上下文：reads 快照（只含声明字段，不可变）+ 注入时钟。
 
     error 上下文已按激活记录注入（reads 引用 error 的节点，设计 §8）。
+    instance_id 与 generation 供挂起执行器构造确定性凭证 id（
+    ``{instance_id}:{node_id}:{generation}``，与 handle_suspended 签发
+    同源——channel.dispatch 派发材料携带凭证地址，渠道回复经
+    ``Engine.submit`` 凭证路由；引擎维护代际并同步渠道，REQ-EXE-075）。
     """
 
     node: Node
     snapshot: Mapping[str, JsonValue]
     clock: Clock
+    instance_id: str = ""
+    generation: int = 1
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "snapshot", MappingProxyType(dict(self.snapshot)))

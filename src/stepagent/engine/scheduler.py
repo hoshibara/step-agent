@@ -19,8 +19,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from stepagent import JsonValue
-from stepagent.dsl.flow import JudgeHumanImpl, Node, WaitImpl
-from stepagent.dsl.path import is_ancestor
+from stepagent.dsl.flow import IngressImpl, JudgeHumanImpl, Node, WaitImpl
+from stepagent.dsl.path import is_ancestor, parse_path
 from stepagent.engine.activation import (
     ActivationRecord,
     CredentialState,
@@ -60,6 +60,29 @@ def _error_detail(error: ErrorContext) -> dict[str, JsonValue]:
         "message": error.message,
         "occurred_at": error.occurred_at,
     }
+
+
+class _PayloadMissing:
+    """触发载荷路径未命中哨兵（区别于载荷中已存在的 null 值）。"""
+
+
+_PAYLOAD_MISSING = _PayloadMissing()
+
+
+def _lookup_payload(
+    payload: Mapping[str, JsonValue], path: str
+) -> JsonValue | _PayloadMissing:
+    """按字段路径导航触发载荷（点分寻址，``\\.`` 转义同 dsl 规范）。"""
+    try:
+        segments = parse_path(path)
+    except ValueError:
+        return _PAYLOAD_MISSING
+    current: JsonValue = dict(payload)
+    for seg in segments:
+        if not isinstance(current, dict) or seg not in current:
+            return _PAYLOAD_MISSING
+        current = current[seg]
+    return current
 
 
 def sla_seconds(inst: Instance, node: Node) -> int:
@@ -329,8 +352,21 @@ async def cancel_instance(store: Store, clock: Clock, inst: Instance) -> None:
 def build_snapshot(
     inst: Instance, node: Node, rec: ActivationRecord
 ) -> dict[str, JsonValue]:
-    """reads 快照：只交付声明字段（不可变），error 上下文按激活记录注入。"""
-    snap: dict[str, JsonValue] = {}
+    """reads 快照：只交付声明字段（不可变），error 上下文按激活记录注入。
+
+    IO_INGRESS 例外（Tech-Design §2.5.2(4b)）：reads 恒空（设计 §6.2），
+    快照交付 impl.mapping 左值字段（从触发载荷导航）——mapping 求值的
+    输入即"本端点声明的消息字段"，多端点场景互不掺杂。
+    """
+    impl = node.impl
+    if node.type == "IO_INGRESS" and isinstance(impl, IngressImpl):
+        snap: dict[str, JsonValue] = {}
+        for msg_field in impl.mapping:
+            value = _lookup_payload(inst.trigger_payload, msg_field)
+            if not isinstance(value, _PayloadMissing):
+                snap[msg_field] = value
+        return snap
+    snap = {}
     for field in node.reads:
         if is_ancestor("error", field):
             continue
@@ -345,7 +381,11 @@ def build_snapshot(
 def build_context(clock: Clock, inst: Instance, nid: str) -> ExecutionContext:
     node = inst.nodes[nid]
     return ExecutionContext(
-        node=node, snapshot=build_snapshot(inst, node, inst.activation[nid]), clock=clock
+        node=node,
+        snapshot=build_snapshot(inst, node, inst.activation[nid]),
+        clock=clock,
+        instance_id=inst.record.instance_id,
+        generation=inst.activation[nid].generation,
     )
 
 

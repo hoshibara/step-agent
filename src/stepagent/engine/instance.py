@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Literal
 
 from stepagent import JsonValue
@@ -53,6 +55,9 @@ class Instance:
         self.warnings: list[str] = []
         self.io_effects: list[IoEffect] = []
         self.terminal_at: Timestamp = 0
+        # 触发载荷（本实例的 TriggerEvent.payload，引擎不落盘——IO_INGRESS
+        # mapping 求值的输入源，Tech-Design §2.5.2(4b)；恢复不重放）。
+        self.trigger_payload: Mapping[str, JsonValue] = MappingProxyType({})
 
     def is_terminal(self) -> bool:
         return self.outcome is not None
