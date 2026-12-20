@@ -6,7 +6,8 @@ basic 子包在导入时完成规则注册（每规则一检查器，独立可�
 
 from stepagent.validator import (
     basic,  # noqa: F401  # 导入即注册基础规则检查器
-    r03_structure,  # noqa: F401  # 导入即注册 M1 规则检查器
+    r03_structure,  # noqa: F401  # 导入即注册 M1 规则 3 前半检查器
+    r12_single_writer,  # noqa: F401  # 导入即注册 M1 规则 12 检查器
 )
 from stepagent.validator.api import LintWarning, ValidationError, lint, validate
 
