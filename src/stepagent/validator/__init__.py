@@ -4,7 +4,10 @@ validate = 硬校验（非空即图不可执行）；lint = 软警告（不阻�
 basic 子包在导入时完成规则注册（每规则一检查器，独立可测）。
 """
 
-from stepagent.validator import basic  # noqa: F401  # 导入即注册规则检查器
+from stepagent.validator import (
+    basic,  # noqa: F401  # 导入即注册基础规则检查器
+    r03_structure,  # noqa: F401  # 导入即注册 M1 规则检查器
+)
 from stepagent.validator.api import LintWarning, ValidationError, lint, validate
 
 __all__ = ["LintWarning", "ValidationError", "lint", "validate"]
