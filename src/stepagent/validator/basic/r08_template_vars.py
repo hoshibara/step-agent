@@ -11,7 +11,6 @@ exists 精确匹配一致（祖先 section 不守卫子路径 optional 性）。
 
 from __future__ import annotations
 
-from stepagent.dsl.expr.ast import And, Compare, Const, Exists, Expr, FieldRef
 from stepagent.dsl.expr.check import check_expr
 from stepagent.dsl.flow import Flow, Node, TemplateImpl
 from stepagent.validator.api import (
@@ -21,17 +20,7 @@ from stepagent.validator.api import (
     register_rule,
 )
 from stepagent.validator.content import build_schema_set, content_source, ref_name
-from stepagent.validator.template_vars import TemplateVar, extract_vars
-
-
-def _guard_expr(var: TemplateVar) -> Expr:
-    """构造等价校验表达式：section 名 → exists；变量 → 守卫链 + 比较引用。"""
-    if var.existence_only:
-        return Exists(var.path)
-    expr: Expr = Compare("==", FieldRef(var.path), Const(None))
-    for guard in var.guards:
-        expr = And(Exists(guard), expr)
-    return expr
+from stepagent.validator.template_vars import extract_vars, guard_expr
 
 
 def _audit(flow: Flow, node: Node, impl: TemplateImpl) -> tuple[list[str], list[str]]:
@@ -46,7 +35,7 @@ def _audit(flow: Flow, node: Node, impl: TemplateImpl) -> tuple[list[str], list[
     schema_set = build_schema_set(flow)
     graded: list[str] = []
     for var in variables:
-        for err in check_expr(_guard_expr(var), node.reads, schema_set):
+        for err in check_expr(guard_expr(var), node.reads, schema_set):
             graded.append(err.message)
     return ([], graded)
 

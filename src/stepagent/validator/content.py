@@ -69,8 +69,10 @@ def content_source() -> ContentSource:
 def load_content_source(
     schemas_dir: Path, templates_dir: Path, prompts_dir: Path
 ) -> ContentSource:
-    """从目录装载：schemas/<name>.json → schemas[name]；templates/、
-    prompts/ 下文件名（含扩展名）→ 文本内容。目录不存在视为空。"""
+    """从目录装载：schemas/<name>.json → schemas[name]；templates/ 下
+    文件名（含扩展名，与 template://xxx.md 引用名一致）→ 文本；
+    prompts/ 下文件名去扩展名（与 prompt://xxx 引用名一致）→ 文本。
+    目录不存在视为空。"""
     schemas: dict[str, JsonValue] = {}
     if schemas_dir.is_dir():
         for path in sorted(schemas_dir.glob("*.json")):
@@ -84,7 +86,7 @@ def load_content_source(
     if prompts_dir.is_dir():
         for path in sorted(prompts_dir.iterdir()):
             if path.is_file():
-                prompts[path.name] = path.read_text(encoding="utf-8")
+                prompts[path.stem] = path.read_text(encoding="utf-8")
     return ContentSource(schemas, templates, prompts)
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from stepagent.dsl.expr.ast import And, Compare, Const, Exists, Expr, FieldRef
 from stepagent.dsl.path import parse_path
 
 _TAG = re.compile(r"\{\{(.+?)\}\}", re.DOTALL)
@@ -80,3 +81,17 @@ def extract_vars(text: str) -> tuple[TemplateVar, ...]:
     if stack:
         raise ValueError(f"section 未闭合: {stack[-1][0]!r}")
     return tuple(variables)
+
+
+def guard_expr(var: TemplateVar) -> Expr:
+    """构造等价校验表达式：section 名 → exists；变量 → 守卫链 + 比较引用。
+
+    供规则 8/14 复用——模板/prompt 变量与表达式静态校验共享同一守卫
+    语义（精确路径匹配，REQ-EXE-082 同源判据）。
+    """
+    if var.existence_only:
+        return Exists(var.path)
+    expr: Expr = Compare("==", FieldRef(var.path), Const(None))
+    for guard in var.guards:
+        expr = And(Exists(guard), expr)
+    return expr
