@@ -44,6 +44,11 @@ files = ["src", "tests"]
 disallow_any_unimported = true
 warn_unreachable = true
 
+# jsonschema 库无内置类型标注，缺 stub 环境（离线 CI）按通道豁免
+[[tool.mypy.overrides]]
+module = "jsonschema.*"
+ignore_missing_imports = true
+
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
