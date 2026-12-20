@@ -83,25 +83,27 @@ def wait(
     node_id: str,
     reads: Sequence[str],
     writes: Sequence[str],
-    on_failure: str = "egress_error",
-    on_timeout: str = "egress_timeout",
+    on_failure: str | None = "egress_error",
+    on_timeout: str | None = "egress_timeout",
     sla_seconds: int = 86400,
 ) -> NodeJson:
-    return {
+    node: NodeJson = {
         "id": node_id,
         "type": "IO_WAIT",
         "title": "追问",
         "reads": list(reads),
         "writes": list(writes),
-        "on_failure": on_failure,
         "impl": {
             "channel": "channel://wecom",
             "question_schema": "schema://clarify-question",
             "reply_schema": "schema://clarify-reply",
             "sla_seconds": sla_seconds,
-            "on_timeout": on_timeout,
+            "on_timeout": on_timeout or "egress_timeout",
         },
     }
+    if on_failure is not None:
+        node["on_failure"] = on_failure
+    return node
 
 
 def api_get(
@@ -169,10 +171,10 @@ def script(
     node_id: str,
     reads: Sequence[str],
     writes: Sequence[str],
-    on_failure: str = "egress_error",
+    on_failure: str | None = "egress_error",
     args: Mapping[str, str] | None = None,
 ) -> NodeJson:
-    return {
+    node: NodeJson = {
         "id": node_id,
         "type": "SCRIPT",
         "title": "计算",
@@ -180,13 +182,15 @@ def script(
         "writes": list(writes),
         "timeout": 30,
         "idempotent": True,
-        "on_failure": on_failure,
         "impl": {
             "runtime": "python",
             "entry": "scripts/validate.py",
             "args": dict(args) if args is not None else {"text": "request.text"},
         },
     }
+    if on_failure is not None:
+        node["on_failure"] = on_failure
+    return node
 
 
 def template(
@@ -217,7 +221,7 @@ def judge_model(
     node_id: str,
     reads: Sequence[str],
     writes: Sequence[str],
-    on_failure: str = "egress_error",
+    on_failure: str | None = "egress_error",
     retry: int | None = None,
     output_schema: str = "schema://verdict",
 ) -> NodeJson:
@@ -229,7 +233,6 @@ def judge_model(
         "writes": list(writes),
         "timeout": 30,
         "idempotent": True,
-        "on_failure": on_failure,
         "impl": {
             "backend": "model",
             "prompt": "prompt://judge-root-cause",
@@ -239,6 +242,8 @@ def judge_model(
             "max_tokens": 800,
         },
     }
+    if on_failure is not None:
+        node["on_failure"] = on_failure
     if retry is not None:
         node["retry"] = retry
     return node
@@ -248,8 +253,8 @@ def judge_human(
     node_id: str,
     reads: Sequence[str],
     writes: Sequence[str],
-    on_failure: str = "egress_error",
-    on_timeout: str = "egress_timeout",
+    on_failure: str | None = "egress_error",
+    on_timeout: str | None = "egress_timeout",
     sla_seconds: int | None = 3600,
 ) -> NodeJson:
     impl: dict[str, JsonValue] = {
@@ -257,20 +262,22 @@ def judge_human(
         "assignee": "role://support-lead",
         "task_schema": "schema://review-task",
         "decision_schema": "schema://verdict",
-        "on_timeout": on_timeout,
+        "on_timeout": on_timeout or "egress_timeout",
     }
     if sla_seconds is not None:
         impl["sla_seconds"] = sla_seconds
-    return {
+    node: NodeJson = {
         "id": node_id,
         "type": "JUDGE",
         "title": "复核",
         "reads": list(reads),
         "writes": list(writes),
         "idempotent": True,
-        "on_failure": on_failure,
         "impl": impl,
     }
+    if on_failure is not None:
+        node["on_failure"] = on_failure
+    return node
 
 
 def router(
