@@ -86,6 +86,7 @@ async def test_path_normal() -> None:
         {
             "ingress": [produced({"request": {"text": "设备异响"}})],
             "dedup": [produced({"duplicates": []})],
+            "dup_router": [Routed(to="fetch")],
             "fetch": [produced({"history": "上次维修记录"})],
             "judge": [produced({"verdict": {"level": "high", "cause": "轴承磨损"}})],
             "human_review": [Suspended(request={"task": "复核"})],
@@ -132,6 +133,7 @@ async def test_path_judge_failure() -> None:
         {
             "ingress": [produced({"request": {"text": "复杂现场"}})],
             "dedup": [produced({"duplicates": []})],
+            "dup_router": [Routed(to="fetch")],
             "fetch": [produced({"history": "h"})],
             "judge": [Failed(code="model_error", message="采样耗尽")],
             "egress_error": [Produced()],
@@ -154,6 +156,7 @@ async def test_path_human_timeout() -> None:
         {
             "ingress": [produced({"request": {"text": "材料不足"}})],
             "dedup": [produced({"duplicates": []})],
+            "dup_router": [Routed(to="fetch")],
             "fetch": [produced({"history": "h"})],
             "judge": [produced({"verdict": {"level": "low"}})],
             "human_review": [Suspended(request={"task": "复核"})],
@@ -181,6 +184,7 @@ async def test_path_render_failure() -> None:
         {
             "ingress": [produced({"request": {"text": "正常判断"}})],
             "dedup": [produced({"duplicates": []})],
+            "dup_router": [Routed(to="fetch")],
             "fetch": [produced({"history": "h"})],
             "judge": [produced({"verdict": {"level": "high"}})],
             "human_review": [Suspended(request={"task": "复核"})],

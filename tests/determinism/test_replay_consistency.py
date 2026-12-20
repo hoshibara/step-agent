@@ -14,7 +14,7 @@ from stepagent import JsonValue
 from stepagent.dsl.flow import Branch, Flow
 from stepagent.engine.api import Accepted, Engine, TriggerEvent
 from stepagent.engine.clock import FixedClock
-from stepagent.engine.protocol import Failed, Produced, Suspended
+from stepagent.engine.protocol import Failed, Produced, Routed, Suspended
 from tests.support.builders import (
     mk_api,
     mk_egress,
@@ -77,6 +77,7 @@ def _scripts() -> dict[str, list[object]]:
     return {
         "ingress": [produced({"request": {"text": "设备异响"}})],
         "dedup": [produced({"duplicates": []})],
+        "dup_router": [Routed(to="fetch")],
         "fetch": [produced({"history": "上次维修记录"})],
         "judge": [produced({"verdict": {"level": "high"}})],
         "human_review": [Suspended(request={"task": "复核"})],
@@ -123,6 +124,7 @@ async def test_timeout_path_replay_identical() -> None:
             scripts={
                 "ingress": [produced({"request": "v"})],
                 "dedup": [produced({"duplicates": []})],
+                "dup_router": [Routed(to="fetch")],
                 "fetch": [produced({"history": "h"})],
                 "judge": [produced({"verdict": {"level": "low"}})],
                 "human_review": [Suspended(request={})],
@@ -164,6 +166,7 @@ async def test_failure_path_replay_identical() -> None:
             scripts={
                 "ingress": [produced({"request": "v"})],
                 "dedup": [produced({"duplicates": []})],
+                "dup_router": [Routed(to="fetch")],
                 "fetch": [Failed(code="infra_failure", message="取数失败")],
                 "egress_error": [Produced()],
             }

@@ -144,10 +144,33 @@ def activate_data(inst: Instance, nid: str, writer: str) -> None:
             inst.activation[nid] = ActivationRecord(kind="data", writer=writer)
 
 
-def propagate_write(inst: Instance, writer: str, path: str) -> None:
-    """写入事件传播（不预传播：写入事件发生前不存在已激活的等待者）。"""
+def _router_gated_targets(inst: Instance) -> frozenset[str]:
+    """ROUTER 门控目标集合：全部分支目标与 default 目标（设计 §7）。
+
+    "ROUTER 求值后仅沿选中分支传播"——分支目标的到达路径是选边跳转
+    （控制激活），不被上游写入事件直接数据激活（否则未选分支也会因
+    共享上游产物而执行，绕过路由语义）。
+    """
+    gated: set[str] = set()
     for nid in sorted(inst.nodes):
-        if nid == writer:
+        node = inst.nodes[nid]
+        if node.type != "ROUTER":
+            continue
+        gated.update(branch.to for branch in node.branches)
+        if node.default_to is not None:
+            gated.add(node.default_to)
+    return frozenset(gated)
+
+
+def propagate_write(inst: Instance, writer: str, path: str) -> None:
+    """写入事件传播（不预传播：写入事件发生前不存在已激活的等待者）。
+
+    ROUTER 分支目标被门控（不数据激活）——它们仅由选边跳转控制激活
+    （设计 §7"ROUTER 求值后仅沿选中分支传播"）。
+    """
+    gated = _router_gated_targets(inst)
+    for nid in sorted(inst.nodes):
+        if nid == writer or nid in gated:
             continue
         node = inst.nodes[nid]
         if any(is_ancestor(path, field) for field in node.reads):
