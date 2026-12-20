@@ -13,4 +13,5 @@ from stepagent.validator.basic import (  # noqa: F401
     r08_template_vars,
     r09_mount_semantics,
     r10_phase_matrix,
+    r11_fixed_values,
 )
