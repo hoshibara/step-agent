@@ -217,6 +217,31 @@ async def test_execution_dispatched_in_lexicographic_order() -> None:
     assert executor.calls == ["ingress", "a_node", "z_node", "egress"]
 
 
+async def test_mixed_batch_outcomes_processed_in_lexicographic_order() -> None:
+    """混合批（普通节点+出口节点）结果处理按字典序：先落地产出、后建立终态。"""
+    flow = mk_flow(
+        mk_ingress(),
+        mk_api("a", reads=("request",), writes=("a_out",)),
+        mk_egress("z_egress", reads=("request",)),
+    )
+    executor = ScriptedExecutor(
+        scripts={
+            "ingress": [produced({"request": "v"})],
+            "a": [produced({"a_out": 1})],
+            "z_egress": [Produced()],
+        }
+    )
+    store = MemoryStore()
+    engine = Engine(store=store, registry=registry_of(executor), clock=FixedClock())
+    iid = await engine.start(flow, TriggerEvent(endpoint="ingress"))
+    assert engine.state(iid).status == "success"
+    board = store.board(iid)
+    assert board["a_out"] == 1
+    terminal = store.terminal(iid)
+    assert terminal is not None
+    assert terminal.unexecuted == ()
+
+
 async def test_instances_are_partitioned() -> None:
     flow = mk_flow(
         mk_ingress(),

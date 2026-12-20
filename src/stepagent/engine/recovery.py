@@ -185,7 +185,8 @@ async def recover_instance(
                 and inst.credentials[cid].status == "issued"
             ]
             if issued:
-                inst.deadlines[issued[-1]] = (
+                latest = max(issued, key=lambda c: inst.credentials[c].record.generation)
+                inst.deadlines[latest] = (
                     clock.now() + scheduler.sla_seconds(inst, node) * 1000
                 )
             else:

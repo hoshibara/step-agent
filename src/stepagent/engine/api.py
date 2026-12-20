@@ -93,8 +93,14 @@ class Engine:
         if endpoint is None or endpoint.type != "IO_INGRESS":
             raise EngineStartError((), f"触发端点 {trigger.endpoint!r} 不存在或非入口类型")
         flow_version = await self._store.save_flow(flow)
-        self._counter += 1
-        instance_id = f"{flow_version[:12]}-{self._clock.now()}-{self._counter}"
+        while True:
+            self._counter += 1
+            instance_id = f"{flow_version[:12]}-{self._clock.now()}-{self._counter}"
+            if instance_id in self._instances:
+                continue
+            if await self._store.load_instance(instance_id) is not None:
+                continue
+            break
         record = InstanceRecord(
             instance_id=instance_id, flow_version=flow_version, created_at=self._clock.now()
         )

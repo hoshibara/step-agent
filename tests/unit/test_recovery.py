@@ -12,7 +12,12 @@ from stepagent import JsonValue
 from stepagent.engine.api import Accepted, Engine, TriggerEvent
 from stepagent.engine.clock import FixedClock
 from stepagent.engine.protocol import Produced, Suspended
-from stepagent.persistence.records import LogEntry, LogKind
+from stepagent.persistence.records import (
+    CredentialRecord,
+    InstanceRecord,
+    LogEntry,
+    LogKind,
+)
 from tests.support.builders import (
     mk_api,
     mk_egress,
@@ -147,9 +152,7 @@ async def test_idempotent_node_replayed_after_crash_window() -> None:
     clock = FixedClock()
     await store.save_flow(flow)
     await store.create_instance(
-        __import__(
-            "stepagent.persistence.records", fromlist=["InstanceRecord"]
-        ).InstanceRecord(instance_id="iid-x", flow_version=flow.version())
+        InstanceRecord(instance_id="iid-x", flow_version=flow.version())
     )
     await store.write_blackboard("iid-x", (produced({"request": "v"})).writes)
     await store.append_log(
@@ -184,8 +187,6 @@ async def test_non_idempotent_node_skipped_after_crash_window() -> None:
     store = MemoryStore()
     clock = FixedClock()
     await store.save_flow(flow)
-    from stepagent.persistence.records import InstanceRecord
-
     await store.create_instance(
         InstanceRecord(instance_id="iid-y", flow_version=flow.version())
     )
@@ -201,7 +202,7 @@ async def test_non_idempotent_node_skipped_after_crash_window() -> None:
     assert recovered == ("iid-y",)
     assert executor.calls_of("a") == 0
     inst = engine._instances["iid-y"]
-    assert any("iid-y" not in w or "a" in w for w in inst.warnings)
+    assert any("非幂等节点 a" in w for w in inst.warnings)
     assert engine.state("iid-y").status == "running"
 
 
@@ -216,8 +217,6 @@ async def test_recover_rebuilds_isolation_from_control_jump() -> None:
     store = MemoryStore()
     clock = FixedClock()
     await store.save_flow(flow)
-    from stepagent.persistence.records import InstanceRecord
-
     await store.create_instance(
         InstanceRecord(instance_id="iid-z", flow_version=flow.version())
     )
@@ -279,8 +278,6 @@ async def test_recover_refresh_window_redispatches() -> None:
     store = MemoryStore()
     clock = FixedClock()
     await store.save_flow(flow)
-    from stepagent.persistence.records import InstanceRecord
-
     await store.create_instance(
         InstanceRecord(instance_id="iid-r", flow_version=flow.version())
     )
@@ -301,9 +298,7 @@ async def test_recover_refresh_window_redispatches() -> None:
         ),
     )
     await store.save_credential(
-        __import__(
-            "stepagent.persistence.records", fromlist=["CredentialRecord"]
-        ).CredentialRecord(
+        CredentialRecord(
             credential_id="iid-r:w:1", instance_id="iid-r", node_id="w", generation=1
         )
     )

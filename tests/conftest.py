@@ -23,3 +23,6 @@ def _no_random(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("random.choice", poison)
     monkeypatch.setattr("random.shuffle", poison)
     monkeypatch.setattr("random.sample", poison)
+    monkeypatch.setattr("random.uniform", poison)
+    monkeypatch.setattr("random.randrange", poison)
+    monkeypatch.setattr("random.randbytes", poison)

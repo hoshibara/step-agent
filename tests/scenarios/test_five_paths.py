@@ -200,14 +200,4 @@ async def test_path_render_failure() -> None:
     assert err["failed_node_id"] == "render"
 
 
-async def test_all_five_paths_reachable() -> None:
-    """五条路径在同一流程定义上全部可达（图先于执行）。"""
-    paths = (
-        test_path_normal,
-        test_path_dedup_branch,
-        test_path_judge_failure,
-        test_path_human_timeout,
-        test_path_render_failure,
-    )
-    for path in paths:
-        await path()
+

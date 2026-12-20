@@ -8,8 +8,8 @@ reads error 的节点仅由跳转激活满足就绪。全部集合遍历按 node
 engine 过契约把守后写黑板——执行器不直接写黑板、不直接调 Store。
 
 出口节点的发送实现为实例状态机内的原子序列（§2.4.3(g)）：检查终态
-标志 → 标记 sending → 执行器内发送 → 成功即终态落盘；并行竞态时第一
-个完成发送的建立终态，后续发送请求在检查阶段发现终态即拦截并记录。
+标志 → 执行器内发送 → 成功即终态落盘；并行竞态时第一个完成发送的
+建立终态，后续发送请求在检查阶段发现终态即拦截并记录。
 """
 
 from __future__ import annotations
@@ -381,32 +381,40 @@ async def execute_batch(
     inst: Instance,
     ready: list[str],
 ) -> None:
-    """一批就绪节点的执行：出口节点串行临界区，其余并发、结果按字典序处理。"""
+    """一批就绪节点的执行与结果处理：全程按 node_id 字典序（REQ-DFX-003）。
+
+    非出口节点并发派发（任务预热）；处理循环按 ready 字典序统一收割——
+    出口节点在自身字典序位置执行"终态检查 → 发送 → 终态建立"的原子
+    临界序列（§2.4.3(g)），出口之间天然串行、并行竞态恰一条发出。
+    """
     iid = inst.record.instance_id
     now = clock.now()
     for nid in ready:
         inst.node_state[nid] = "exec"
     for nid in ready:
         await store.append_log(iid, LogEntry(LogKind.NODE_STARTED, nid, None, now))
-    egress_ids = [nid for nid in ready if inst.nodes[nid].type == "IO_EGRESS"]
-    other_ids = [nid for nid in ready if inst.nodes[nid].type != "IO_EGRESS"]
     tasks: dict[str, asyncio.Task[ExecutorOutcome]] = {}
-    for nid in other_ids:
-        tasks[nid] = asyncio.create_task(dispatch(registry, build_context(clock, inst, nid)))
-    for nid in egress_ids:
-        if inst.is_terminal():
-            inst.node_state[nid] = "intercepted"
-            await store.append_log(
-                iid,
-                LogEntry(LogKind.NODE_COMPLETED, nid, {"intercepted": True}, clock.now()),
+    for nid in ready:
+        if inst.nodes[nid].type != "IO_EGRESS":
+            tasks[nid] = asyncio.create_task(
+                dispatch(registry, build_context(clock, inst, nid))
             )
-            continue
-        inst.sending.add(nid)
-        outcome = await dispatch(registry, build_context(clock, inst, nid))
-        await handle_outcome(store, registry, clock, inst, nid, outcome)
-    for nid in other_ids:
-        outcome = await tasks[nid]
-        await handle_outcome(store, registry, clock, inst, nid, outcome)
+    for nid in ready:
+        if inst.nodes[nid].type != "IO_EGRESS":
+            outcome = await tasks[nid]
+            await handle_outcome(store, registry, clock, inst, nid, outcome)
+        else:
+            if inst.is_terminal():
+                inst.node_state[nid] = "intercepted"
+                await store.append_log(
+                    iid,
+                    LogEntry(
+                        LogKind.NODE_COMPLETED, nid, {"intercepted": True}, clock.now()
+                    ),
+                )
+                continue
+            outcome = await dispatch(registry, build_context(clock, inst, nid))
+            await handle_outcome(store, registry, clock, inst, nid, outcome)
 
 
 async def pump_instance(
@@ -444,7 +452,6 @@ async def _handle_timeout(store: Store, clock: Clock, inst: Instance, cid: str) 
     )
     inst.deadlines.pop(cid, None)
     inst.node_state[nid] = "done_timeout"
-    inst.sending.discard(nid)
     await store.append_log(
         iid,
         LogEntry(
@@ -534,7 +541,6 @@ async def handle_produced(
         set_path(inst.blackboard, w.path, w.value)
         inst.written.add(w.path)
     inst.node_state[nid] = "done"
-    inst.sending.discard(nid)
     if writes:
         await store.write_blackboard(iid, writes)
         for w in writes:
@@ -558,7 +564,6 @@ async def handle_routed(
     now = clock.now()
     iid = inst.record.instance_id
     inst.node_state[nid] = "done"
-    inst.sending.discard(nid)
     await store.append_log(iid, LogEntry(LogKind.NODE_COMPLETED, nid, {"writes": []}, now))
     if to in inst.nodes:
         await jump(store, clock, inst, nid, to, None)
@@ -586,7 +591,6 @@ async def handle_suspended(
     inst.credentials[cid] = CredentialState(record=cred, status="issued")
     inst.deadlines[cid] = now + sla_seconds(inst, inst.nodes[nid]) * 1000
     inst.node_state[nid] = "susp"
-    inst.sending.discard(nid)
     await store.append_log(
         iid, LogEntry(LogKind.NODE_SUSPENDED, nid, {"credential_id": cid}, now)
     )
@@ -617,7 +621,6 @@ async def handle_failed(
     now = clock.now()
     iid = inst.record.instance_id
     inst.node_state[nid] = "fail"
-    inst.sending.discard(nid)
     await store.append_log(
         iid, LogEntry(LogKind.NODE_FAILED, nid, {"code": code, "message": message}, now)
     )
