@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 from tests.support.builders import mk_ingress
 
@@ -114,13 +115,25 @@ def test_lookup_illegal_path_returns_sentinel() -> None:
 # ---- registry 工厂骨架（M4b 增量装配点）----
 
 
-def test_default_registry_returns_empty_binding_table() -> None:
-    class _Channel:  # 骨架阶段 channel 尚未接线
+def test_default_registry_binds_all_eight_types() -> None:
+    class _Channel:  # 仅满足协议存在性（装配表断言不触达渠道方法）
         pass
 
-    registry = default_registry(_Channel())  # type: ignore[arg-type]
-    assert registry.get("IO_INGRESS") is None
-    assert registry.get("ROUTER") is None
+    registry = default_registry(
+        _Channel(),  # type: ignore[arg-type]
+        http_client=httpx.AsyncClient(trust_env=False),  # 隔离宿主代理环境
+    )
+    for node_type in (
+        "IO_INGRESS",
+        "IO_EGRESS",
+        "IO_WAIT",
+        "API",
+        "SCRIPT",
+        "TEMPLATE",
+        "JUDGE",
+        "ROUTER",
+    ):
+        assert registry.get(node_type) is not None, node_type
 
 
 def test_executor_assets_defaults_empty() -> None:
