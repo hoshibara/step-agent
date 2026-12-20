@@ -24,8 +24,8 @@ while IFS= read -r line; do
 done < <(grep -rniE "$pattern" src/stepagent/engine src/stepagent/validator || true)
 
 # ---- 兜底机制扫描 ----
-# 全仓库（src/tests/tools）扫描；排除本脚本自身（脚本内含关键词字面量，非机制实现）
-if grep -rniE 'max_iterations|max_duration|watchdog' src/ tests/ tools/ 2>/dev/null | grep -v 'tools/discipline_scan.sh'; then
+# 全仓库受控文件（git ls-files）扫描；排除本脚本自身（脚本内含关键词字面量，非机制实现）
+if git ls-files | grep -v '^tools/discipline_scan.sh$' | tr '\n' '\0' | xargs -0 grep -niE 'max_iterations|max_duration|watchdog' 2>/dev/null; then
     echo "纪律违例（运行时兜底机制：max_iterations/max_duration/watchdog）" >&2
     fail=1
 fi

@@ -46,7 +46,7 @@ src = ["src", "tests"]
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "RUF"]
+select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "ANN", "RUF"]
 # 中文注释/文档全角标点为项目风格，豁免歧义 unicode 检查
 ignore = ["RUF001", "RUF002", "RUF003"]
 
