@@ -135,6 +135,14 @@ class Engine:
             return
         await scheduler.cancel_instance(self._store, self._clock, inst)
 
+    async def pump(self) -> None:
+        """驱动到期 SLA 裁决与就绪调度（时钟推进后由宿主/测试调用）。"""
+        for instance_id in sorted(self._instances):
+            inst = self._instances[instance_id]
+            if inst.is_terminal():
+                continue
+            await scheduler.pump_instance(self._store, self._registry, self._clock, inst)
+
     async def recover(self) -> tuple[InstanceId, ...]:
         """崩溃恢复：日志重放重建调度状态（M3b 交付，tasks.md 8.1）。"""
         raise NotImplementedError("崩溃恢复随 recovery 模块交付（tasks.md 8.1）")

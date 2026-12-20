@@ -44,6 +44,7 @@ from stepagent.engine.protocol import (
 from stepagent.persistence.api import Store
 from stepagent.persistence.records import (
     CredentialRecord,
+    IoEffect,
     LogEntry,
     LogKind,
     Outcome,
@@ -255,6 +256,7 @@ async def finalize_instance(
     now = clock.now()
     iid = inst.record.instance_id
     inst.outcome = outcome
+    inst.terminal_at = now
     status_map: dict[Outcome, InstanceStatus] = {
         "success": "success",
         "failure": "failure",
@@ -407,6 +409,68 @@ async def execute_batch(
         await handle_outcome(store, registry, clock, inst, nid, outcome)
 
 
+async def pump_instance(
+    store: Store, registry: ExecutorRegistry, clock: Clock, inst: Instance
+) -> None:
+    """驱动到期 SLA 裁决与就绪调度（时钟推进后由宿主/测试调用）。
+
+    回填与 SLA 超时的原子裁决：单线程事件循环内 submit 与超时在同一
+    tick 串行处理——先落地者胜出、二者恰取其一（§2.4.3(f)）。
+    """
+    while not inst.is_terminal():
+        now = clock.now()
+        expired = [
+            cid
+            for cid in sorted(inst.deadlines)
+            if inst.deadlines[cid] <= now
+            and cid in inst.credentials
+            and inst.credentials[cid].status == "issued"
+        ]
+        if not expired:
+            break
+        for cid in expired:
+            await _handle_timeout(store, clock, inst, cid)
+        await run(store, registry, clock, inst)
+
+
+async def _handle_timeout(store: Store, clock: Clock, inst: Instance, cid: str) -> None:
+    """SLA 超时裁决：凭证作废、超时出口跳转（内存迁移无 await 点）。"""
+    now = clock.now()
+    iid = inst.record.instance_id
+    nid = inst.credentials[cid].record.node_id
+    node = inst.nodes[nid]
+    inst.credentials[cid] = replace(
+        inst.credentials[cid], status="invalidated", reason="timeout"
+    )
+    inst.deadlines.pop(cid, None)
+    inst.node_state[nid] = "done_timeout"
+    inst.sending.discard(nid)
+    await store.append_log(
+        iid,
+        LogEntry(
+            LogKind.CREDENTIAL_INVALIDATED,
+            nid,
+            {"credential_id": cid, "reason": "timeout"},
+            now,
+        ),
+    )
+    await store.invalidate_credential(cid)
+    on_timeout = _on_timeout_target(node)
+    error = ErrorContext(
+        failed_node_id=nid, code="timeout", message="等待超时", occurred_at=now
+    )
+    await jump(store, clock, inst, nid, on_timeout, error)
+
+
+def _on_timeout_target(node: Node) -> str:
+    impl = node.impl
+    if isinstance(impl, JudgeHumanImpl):
+        return impl.on_timeout
+    if isinstance(impl, WaitImpl):
+        return impl.on_timeout
+    return ""
+
+
 async def handle_outcome(
     store: Store,
     registry: ExecutorRegistry,
@@ -417,7 +481,21 @@ async def handle_outcome(
 ) -> None:
     """结果处理：终态后丢弃进行中结果（强取消/终态竞态，设计 §7）。"""
     if inst.is_terminal():
+        effect = IoEffect(
+            description=f"节点 {nid} 的进行中副作用随终态丢弃", at=clock.now()
+        )
+        inst.io_effects.append(effect)
         inst.warnings.append(f"终态后丢弃节点 {nid} 的执行结果")
+        assert inst.outcome is not None
+        await store.finalize(
+            TerminalRecord(
+                instance_id=inst.record.instance_id,
+                outcome=inst.outcome,
+                unexecuted=inst.unexecuted(),
+                io_effects=tuple(inst.io_effects),
+                at=inst.terminal_at,
+            )
+        )
         return
     match outcome:
         case Produced(writes=writes):

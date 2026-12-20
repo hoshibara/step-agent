@@ -53,6 +53,7 @@ class Instance:
         self.warnings: list[str] = []
         self.sending: set[str] = set()
         self.io_effects: list[IoEffect] = []
+        self.terminal_at: Timestamp = 0
 
     def is_terminal(self) -> bool:
         return self.outcome is not None
