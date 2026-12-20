@@ -9,7 +9,13 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # SHA-256 对象格式仓库：actions/checkout 默认 fetch-by-SHA 不被支持，
+      # 显式 ref + fetch-depth:0 走分支引用（github.ref_name 为 push 的分支）
+      - name: checkout（分支引用方式，兼容 SHA-256 仓库）
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" \
+            "${{ github.server_url }}/${{ github.repository }}" .
+          git log --oneline -1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
