@@ -17,7 +17,7 @@ import json
 import sqlite3
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import cast
 
@@ -101,7 +101,13 @@ class SqliteStore:
         self._conn = sqlite3.connect(
             str(path), check_same_thread=False, isolation_level=None
         )
-        self._conn.execute("PRAGMA journal_mode=WAL")
+        # WAL 未生效即 fail-fast 拒绝——崩溃安全承诺不可静默降级
+        # （与 SCRIPT 沙箱 fail-closed 立场同构）
+        mode_row = self._conn.execute("PRAGMA journal_mode=WAL").fetchone()
+        mode = "" if mode_row is None else str(mode_row[0]).lower()
+        if mode != "wal":
+            self._conn.close()
+            raise ValueError(f"journal_mode=WAL 未生效（得到 {mode!r}）——崩溃安全前提不成立")
         self._conn.executescript(_SCHEMA)
 
     def close(self) -> None:
@@ -114,12 +120,16 @@ class SqliteStore:
         """单事务模板：锁 + BEGIN...COMMIT（异常 ROLLBACK），同一工作线程内。"""
         with self._lock:
             cursor = self._conn.cursor()
-            cursor.execute("BEGIN")
             try:
+                # IMMEDIATE：写事务起步即取写锁——单进程锁串行下无差别，
+                # 多进程误用同一库文件时 busy 而非读锁升级死锁
+                cursor.execute("BEGIN IMMEDIATE")
                 yield cursor
                 cursor.execute("COMMIT")
             except BaseException:
-                cursor.execute("ROLLBACK")
+                # ROLLBACK 自身失败不替换原异常（原异常语义优先）
+                with suppress(sqlite3.Error):
+                    cursor.execute("ROLLBACK")
                 raise
             finally:
                 cursor.close()
