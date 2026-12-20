@@ -165,7 +165,37 @@ def _refresh(inst: Instance, nid: str, error: ErrorContext | None) -> tuple[str,
     return old_cid, new_gen
 
 
-# ---- 跳转与终态（REQ-ENG-005/014）----
+# ---- 跳转即隔离与复活（REQ-ENG-005/006）----
+
+
+def quarantine(inst: Instance, source: Node) -> tuple[str, ...]:
+    """跳转即隔离：撤销仅因等待跳转源产出而数据激活的记录。
+
+    撤销按字段依赖精确判定：激活记录为数据来源、节点处于激活未开始态、
+    且存在未满足的 reads 字段被跳转源的写入区域覆盖（该字段在当前路径
+    变体上不可满足）。解除的是"等待"不是"许可"——控制激活记录不撤销；
+    被隔离节点不入黑名单，后续任何激活节点写入其等待字段（如修复节点
+    补写前置事实），写入事件照常触发其重新激活——复活是写入事件传播的
+    自然结果，无特殊分支（设计 §7/§9）。
+    """
+    dropped: list[str] = []
+    for nid in sorted(inst.activation):
+        rec = inst.activation[nid]
+        if rec.kind != "data" or inst.node_state[nid] != "act":
+            continue
+        node = inst.nodes[nid]
+        for field in node.reads:
+            if field_satisfied(inst, field):
+                continue
+            if any(is_ancestor(sw, field) for sw in source.writes):
+                del inst.activation[nid]
+                inst.node_state[nid] = "inact"
+                dropped.append(nid)
+                break
+    return tuple(dropped)
+
+
+# ---- 跳转与终态（REQ-ENG-014）----
 
 
 async def jump(
@@ -179,6 +209,8 @@ async def jump(
     """控制跳转：目标控制激活（error 上下文随激活记录交付，不进黑板）。"""
     now = clock.now()
     iid = inst.record.instance_id
+    inst.terminated.add(from_id)
+    quarantine(inst, inst.nodes[from_id])
     result = activate_control(inst, to_id, error)
     detail: dict[str, JsonValue] = {"to": to_id}
     if error is not None:
