@@ -350,7 +350,7 @@ def _load_impl(
         template = _req_ref(impl, "template", ("template",), node_id, errors)
         engine = _req_str(impl, "engine", node_id, errors)
         strict_raw = impl.get("strict")
-        strict: bool | None = None
+        strict: bool = True
         if strict_raw is not None:
             if not isinstance(strict_raw, bool):
                 _err(errors, 0, f"impl.strict 必须为布尔值，得到 {strict_raw!r}", node_id)
@@ -366,7 +366,7 @@ def _load_impl(
             model = _req_ref(impl, "model", ("model",), node_id, errors)
             output_schema = _req_ref(impl, "output_schema", _SCHEMA_SCHEMES, node_id, errors)
             temperature_raw = impl.get("temperature")
-            temperature: int | float | None = None
+            temperature: int | float = 0
             if temperature_raw is not None:
                 if isinstance(temperature_raw, bool) or not isinstance(
                     temperature_raw, (int, float)

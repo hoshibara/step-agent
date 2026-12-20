@@ -5,7 +5,7 @@ impl 字段缺失、writes 命中 error、挂起类型/IO_INGRESS 声明 timeout
 """
 
 import json
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -169,7 +169,7 @@ def _flow(
 
 
 def _node(
-    node_type: str, impl: dict[str, JsonValue] | None = None, **extra: Any
+    node_type: str, impl: dict[str, JsonValue] | None = None, **extra: JsonValue
 ) -> dict[str, JsonValue]:
     node: dict[str, JsonValue] = {"id": "n1", "type": node_type, "title": "t"}
     node.update(extra)
@@ -488,6 +488,56 @@ class TestImpl必填缺失:
         result = load(_flow([_node("SCRIPT")]))
         assert result.flow is None
         assert any("impl" in e.message for e in result.errors)
+
+
+class Test缺省物化:
+    def test_TEMPLATE_strict缺省物化为true(self) -> None:
+        result = load(
+            _flow([_node("TEMPLATE", {"template": "template://t.md", "engine": "mustache"})])
+        )
+        assert result.flow is not None
+        assert result.errors == ()
+        impl = result.flow.nodes[0].impl
+        assert isinstance(impl, TemplateImpl)
+        assert impl.strict is True
+
+    def test_TEMPLATE_strict显式false保留(self) -> None:
+        result = load(
+            _flow(
+                [
+                    _node(
+                        "TEMPLATE",
+                        {"template": "template://t.md", "engine": "mustache", "strict": False},
+                    )
+                ]
+            )
+        )
+        assert result.flow is not None
+        impl = result.flow.nodes[0].impl
+        assert isinstance(impl, TemplateImpl)
+        assert impl.strict is False
+
+    def test_JUDGE_model_temperature缺省物化为0(self) -> None:
+        result = load(
+            _flow(
+                [
+                    _node(
+                        "JUDGE",
+                        {
+                            "backend": "model",
+                            "prompt": "prompt://p",
+                            "model": "model://m",
+                            "output_schema": "schema://o",
+                        },
+                    )
+                ]
+            )
+        )
+        assert result.flow is not None
+        assert result.errors == ()
+        impl = result.flow.nodes[0].impl
+        assert isinstance(impl, JudgeModelImpl)
+        assert impl.temperature == 0
 
 
 class Test引用与枚举校验:
