@@ -397,7 +397,9 @@ def _load_impl(
             task_schema = _req_ref(impl, "task_schema", _SCHEMA_SCHEMES, node_id, errors)
             decision_schema = _req_ref(impl, "decision_schema", _SCHEMA_SCHEMES, node_id, errors)
             on_timeout = _req_str(impl, "on_timeout", node_id, errors)
-            sla_seconds = _req_int(impl, "sla_seconds", node_id, errors, minimum=1)
+            sla_seconds = _load_int(
+                impl.get("sla_seconds"), "impl.sla_seconds", node_id, errors, minimum=1
+            )
             if (
                 assignee is None
                 or task_schema is None

@@ -456,6 +456,29 @@ class TestImpl必填缺失:
         assert result.flow is None
         assert any("decision_schema" in e.message for e in result.errors)
 
+    def test_JUDGE_human缺sla_seconds装载通过(self) -> None:
+        result = load(
+            _flow(
+                [
+                    _node(
+                        "JUDGE",
+                        {
+                            "backend": "human",
+                            "assignee": "role://r",
+                            "task_schema": "schema://t",
+                            "decision_schema": "schema://d",
+                            "on_timeout": "x",
+                        },
+                    )
+                ]
+            )
+        )
+        assert result.flow is not None
+        assert result.errors == ()
+        impl = result.flow.nodes[0].impl
+        assert isinstance(impl, JudgeHumanImpl)
+        assert impl.sla_seconds is None
+
     def test_JUDGE_backend非法(self) -> None:
         result = load(_flow([_node("JUDGE", {"backend": "robot"})]))
         assert result.flow is None
