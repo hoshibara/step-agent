@@ -43,6 +43,12 @@ files = ["src", "tests"]
 disallow_any_unimported = true
 warn_unreachable = true
 
+# jsonschema 无类型 stubs 且环境离线（types-jsonschema 不可安装）；
+# 本包不跨边界传递 jsonschema 类型，局部调用以 JsonValue 边界隔离。
+[[tool.mypy.overrides]]
+module = "jsonschema.*"
+ignore_missing_imports = true
+
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
