@@ -44,8 +44,13 @@ def _errors(
 
 
 class Test引用字段subseteq_reads:
-    def test_精确声明通过(self) -> None:
-        assert _errors("a == 1", ("a",)) == ()
+    def test_精确声明挂载点免守卫(self) -> None:
+        assert _errors("a == 1", ("a",), {"a": ({"type": "object"},)}) == ()
+
+    def test_无schema信息精确声明也要求守卫(self) -> None:
+        errors = _errors("a == 1", ("a",))
+        assert len(errors) == 1
+        assert "exists 守卫" in errors[0].message
 
     def test_未声明字段拒绝(self) -> None:
         errors = _errors("b == 1", ("a",))
@@ -68,7 +73,7 @@ class Test引用字段subseteq_reads:
         assert errors[0].path == "b"
 
     def test_转义路径声明匹配(self) -> None:
-        assert _errors("a\\.b == 1", ("a\\.b",)) == ()
+        assert _errors("a\\.b == 1", ("a\\.b",), {"a\\.b": ({"type": "object"},)}) == ()
 
 
 class TestOptional守卫:
@@ -162,8 +167,19 @@ class TestOptional守卫:
         assert len(errors) == 1
         assert errors[0].path == "a.x"
 
-    def test_精确reads声明免守卫(self) -> None:
-        assert _errors("a.x == 1", ("a.x",)) == ()
+    def test_精确reads声明无schema仍要求守卫(self) -> None:
+        errors = _errors("a.x == 1", ("a.x",))
+        assert len(errors) == 1
+        assert "exists 守卫" in errors[0].message
+
+    def test_精确挂载来源免守卫(self) -> None:
+        assert _errors("a.x == 1", ("a.x",), {"a.x": ({"type": "object"},)}) == ()
+
+    def test_reads精确声明但来源schema_optional仍要求守卫(self) -> None:
+        errors = _errors("a.x == 1", ("a.x",), {"a": (SCHEMA_OPTIONAL_X,)})
+        assert len(errors) == 1
+        assert "exists 守卫" in errors[0].message
+        assert errors[0].path == "a.x"
 
 
 class Test守卫环境传播:
@@ -197,7 +213,7 @@ class Test守卫环境传播:
         assert errors[0].path == "a.x.k"
 
     def test_比较结果守卫同侧字段(self) -> None:
-        assert _errors("a == 1 and a == 2", ("a",)) == ()
+        assert _errors("a == 1 and a == 2", ("a",), {"a": ({"type": "object"},)}) == ()
 
     def test_not翻转守卫方向(self) -> None:
         errors = _errors("not (exists a.x) and a.x == 1", ("a",))

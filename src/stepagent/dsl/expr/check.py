@@ -4,10 +4,11 @@
 1. 引用字段 ⊆ reads（前缀匹配——reads 声明的写入区域含子树）；
 2. 非 exists 运算引用的子路径必须被上游覆盖（reads 声明即蕴含，规则 2 由
    validator 保证上游来源）；
-3. 来源 schema 中 optional 的子路径必须经 exists 守卫——保守 optional
-   判定：子路径在其全部来源 schema（多来源取并集）的所有合法形态下必写
-   才免守卫，任一形态可缺失（含 anyOf 分支差异、条件 required 未满足、
-   $ref 无法解析）即视为 optional。
+3. 来源 schema 中 optional 的子路径必须经 exists 守卫——免守卫的唯一
+   依据是来源 schema 的保守必写判定（沿路径全链 required 且 type 为
+   object）；SchemaSet 中查不到对应 schema 的引用路径一律要求守卫
+   （判不出即拒绝，保守方向）。reads 声明只决定引用合法性（⊆ reads），
+   不决定存在性。
 
 守卫环境传播：``exists f and X`` 中 X 的求值前提是 f 存在（短路求值）；
 ``not exists f or X`` 同理。守卫匹配为精确路径匹配——``exists f`` 只确认
@@ -41,9 +42,9 @@ def check_expr(
 ) -> tuple[ExprError, ...]:
     """校验表达式引用合法性；返回空元组 = 通过。
 
-    schemas 键为 reads 字段路径，值为该字段全部来源 schema（描述该路径
-    下内容结构，挂载语义见设计规则 9）的并集；无来源信息的字段保守视为
-    全 optional（其子路径引用一律要求 exists 守卫）。
+    schemas 键为 schema 挂载路径（上游写入路径），值为其挂载 schema 集的
+    并集（挂载语义见设计规则 9）；引用路径无覆盖挂载点或任一来源判非
+    必写即要求 exists 守卫（判不出即拒绝，保守方向）。
     """
     errors: list[ExprError] = []
     _check(ast, reads, schemas, frozenset(), errors)
@@ -97,20 +98,20 @@ def _must_write(schema: JsonValue, rel: tuple[str, ...]) -> bool:
     return result
 
 
-def _is_optional(path: str, reads: Sequence[str], schemas: SchemaSet) -> bool:
-    """保守 optional 判定：path 非 reads 精确成员且任一来源形态可缺失。"""
-    if path in reads:
-        return False
-    covering = [read for read in reads if is_ancestor(read, path)]
-    if not covering:
+def _is_optional(path: str, schemas: SchemaSet) -> bool:
+    """保守 optional 判定：免守卫唯一依据是来源 schema 的保守必写判定。
+
+    SchemaSet 键为 schema 挂载路径（上游写入路径），值为其挂载 schema 集。
+    引用路径无覆盖挂载点（含 SchemaSet 为空）或任一来源判非必写即视为
+    optional——判不出即拒绝，保守方向（REQ-EXE-082）。reads 声明只决定
+    引用合法性（⊆ reads），不决定存在性。
+    """
+    mounts = [key for key in schemas if is_ancestor(key, path)]
+    if not mounts:
         return True
-    for read in covering:
-        sources = schemas.get(read, ())
-        if not sources:
-            return True
-        rel = _relative(path, read)
-        for schema in sources:
-            if not _must_write(schema, rel):
+    for mount in mounts:
+        for schema in schemas[mount]:
+            if not _must_write(schema, _relative(path, mount)):
                 return True
     return False
 
@@ -129,7 +130,7 @@ def _check_ref(
         return
     if _guarded(path, guarded):
         return
-    if _is_optional(path, reads, schemas):
+    if _is_optional(path, schemas):
         errors.append(
             ExprError(f"引用字段 {path} 为 optional 子路径，必须经 exists 守卫", path=path)
         )
