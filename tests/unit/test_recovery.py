@@ -8,16 +8,6 @@
 
 from __future__ import annotations
 
-from stepagent import JsonValue
-from stepagent.engine.api import Accepted, Engine, TriggerEvent
-from stepagent.engine.clock import FixedClock
-from stepagent.engine.protocol import Produced, Suspended
-from stepagent.persistence.records import (
-    CredentialRecord,
-    InstanceRecord,
-    LogEntry,
-    LogKind,
-)
 from tests.support.builders import (
     mk_api,
     mk_egress,
@@ -28,6 +18,17 @@ from tests.support.builders import (
 )
 from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
 from tests.support.memory_store import MemoryStore
+
+from stepagent import JsonValue
+from stepagent.engine.api import Accepted, Engine, TriggerEvent
+from stepagent.engine.clock import FixedClock
+from stepagent.engine.protocol import Produced, Suspended
+from stepagent.persistence.records import (
+    CredentialRecord,
+    InstanceRecord,
+    LogEntry,
+    LogKind,
+)
 
 
 def _engine_with(
@@ -51,10 +52,12 @@ async def test_recover_rebuilds_state_and_submit_continues() -> None:
             reads=("request",),
             writes=("reply",),
             on_timeout="egress_timeout",
+            on_failure="egress_error",
             sla_seconds=100,
         ),
         mk_egress("egress", reads=("reply",)),
         mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     first = ScriptedExecutor(
         scripts={
@@ -88,11 +91,13 @@ async def test_recover_preserves_parallel_writes_during_suspension() -> None:
             reads=("request",),
             writes=("reply",),
             on_timeout="egress_timeout",
+            on_failure="egress_error",
             sla_seconds=100,
         ),
-        mk_api("side", reads=("request",), writes=("side_out",)),
+        mk_api("side", reads=("request",), writes=("side_out",), on_failure="egress_error"),
         mk_egress("egress", reads=("reply",)),
         mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     first = ScriptedExecutor(
         scripts={
@@ -353,9 +358,11 @@ async def test_recovered_sla_restarts_from_recovery_time() -> None:
             reads=("request",),
             writes=("reply",),
             on_timeout="egress_timeout",
+            on_failure="egress_error",
             sla_seconds=100,
         ),
         mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     first = ScriptedExecutor(
         scripts={

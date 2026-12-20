@@ -37,11 +37,13 @@ def _flow() -> Flow:
             reads=("request",),
             writes=("verdict_final",),
             on_timeout="egress_timeout",
+            on_failure="egress_error",
             sla_seconds=3600,
         ),
-        mk_api("side", reads=("request",), writes=("side_out",)),
+        mk_api("side", reads=("request",), writes=("side_out",), on_failure="egress_error"),
         mk_egress("egress", reads=("verdict_final",)),
         mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
     )
 
 

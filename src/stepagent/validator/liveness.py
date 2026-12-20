@@ -37,10 +37,21 @@ def _covers(node: Node, field: str) -> bool:
 
 
 def _escapes(
-    graph: DerivedGraph, node_id: str, barrier: frozenset[str], ingress: frozenset[str]
+    graph: DerivedGraph,
+    node_id: str,
+    barrier: frozenset[str],
+    ingress: frozenset[str],
+    no_propagate: frozenset[str] = frozenset(),
 ) -> bool:
     """从 node 反向遍历（写者集为屏障），逃逸到触发端点 ⟺ 存在
-    不经写者的激活路径（活性失败）。"""
+    不经写者的激活路径（活性失败）。
+
+    no_propagate 为变体中恒不写的节点集（跳转源，设计 §12 规则 3
+    "复活变体中跳转源视为不写入"）：其**纯数据出边**（写传播边，
+    无控制边身份）在变体中不发生，遍历跳过——否则会把源不会发生
+    的写传播当作不经写者的激活路径，恒误拒设计 §9 修复模式（跳转
+    目标补写字段使被隔离下游复活）。同名控制边（on_failure /
+    on_timeout 跳转）保留——控制激活在变体中真实发生。"""
     if node_id in barrier:
         return False
     seen: set[str] = {node_id}
@@ -51,6 +62,13 @@ def _escapes(
             return True
         for pred in sorted(graph.predecessors(current)):
             if pred in barrier or pred in seen:
+                continue
+            if (
+                pred in no_propagate
+                and (pred, current) in graph.data_edges
+                and (pred, current) not in graph.route_edges
+                and (pred, current) not in graph.jump_edges
+            ):
                 continue
             seen.add(pred)
             stack.append(pred)
@@ -125,7 +143,7 @@ def check(flow: Flow) -> tuple[ValidationError, ...]:
                 continue
             for field in _active_reads(node):
                 writers = _writers_of(flow, field, effective)
-                if _escapes(sub, node.id, writers, sub_ingress):
+                if _escapes(sub, node.id, writers, sub_ingress, variant.silenced):
                     errors.append(
                         ValidationError(
                             rule=3,

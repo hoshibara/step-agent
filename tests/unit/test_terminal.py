@@ -8,10 +8,6 @@ error 上下文随激活记录交付、不进黑板、链式注入直接跳转�
 
 from __future__ import annotations
 
-from stepagent import JsonValue
-from stepagent.engine.api import Engine, TriggerEvent
-from stepagent.engine.clock import FixedClock
-from stepagent.engine.protocol import Failed, Produced, Suspended
 from tests.support.builders import (
     mk_api,
     mk_egress,
@@ -21,6 +17,11 @@ from tests.support.builders import (
 )
 from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
 from tests.support.memory_store import MemoryStore
+
+from stepagent import JsonValue
+from stepagent.engine.api import Engine, TriggerEvent
+from stepagent.engine.clock import FixedClock
+from stepagent.engine.protocol import Failed, Produced, Suspended
 
 
 def _engine_with(executor: ScriptedExecutor) -> tuple[Engine, MemoryStore, FixedClock]:
@@ -83,10 +84,11 @@ async def test_egress_send_failure_with_on_failure_exits_critical_section() -> N
 async def test_parallel_egress_race_exactly_one_sent() -> None:
     flow = mk_flow(
         mk_ingress(),
-        mk_api("a", reads=("request",), writes=("x",)),
-        mk_api("b", reads=("request",), writes=("y",)),
+        mk_api("a", reads=("request",), writes=("x",), on_failure="egress_error"),
+        mk_api("b", reads=("request",), writes=("y",), on_failure="egress_error"),
         mk_egress("egress_x", reads=("x",)),
         mk_egress("egress_y", reads=("y",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={
@@ -141,7 +143,7 @@ async def test_on_failure_preferred_over_on_timeout() -> None:
             on_failure="egress_error",
             sla_seconds=100,
         ),
-        mk_api("prep", reads=("request",), writes=("prep_out",)),
+        mk_api("prep", reads=("request",), writes=("prep_out",), on_failure="egress_error"),
         mk_api("f", reads=("prep_out",), writes=("f_out",), on_failure="w"),
         mk_egress("egress_timeout", reads=("error",)),
         mk_egress("egress_error", reads=("error",)),
@@ -172,8 +174,9 @@ async def test_chained_jump_injects_direct_source_error() -> None:
         mk_ingress(),
         mk_api("a", reads=("request",), writes=("a_out",), on_failure="b"),
         mk_api("b", reads=("error", "request"), writes=("b_out",), on_failure="c"),
-        mk_api("c", reads=("error", "request"), writes=("c_out",)),
+        mk_api("c", reads=("error", "request"), writes=("c_out",), on_failure="egress_error"),
         mk_egress("egress", reads=("c_out",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={
@@ -199,8 +202,9 @@ async def test_multiple_failure_sources_latest_error_wins() -> None:
         mk_ingress(),
         mk_api("a", reads=("request",), writes=("a_out",), on_failure="t"),
         mk_api("d", reads=("request",), writes=("d_out",), on_failure="t"),
-        mk_api("t", reads=("error", "request"), writes=("t_out",)),
+        mk_api("t", reads=("error", "request"), writes=("t_out",), on_failure="egress_error"),
         mk_egress("egress", reads=("t_out",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={

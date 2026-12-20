@@ -6,6 +6,17 @@
 
 from __future__ import annotations
 
+from tests.support.builders import (
+    mk_api,
+    mk_egress,
+    mk_flow,
+    mk_ingress,
+    mk_judge_human,
+    mk_router,
+)
+from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
+from tests.support.memory_store import MemoryStore
+
 from stepagent import JsonValue
 from stepagent.dsl.flow import Node
 from stepagent.engine import scheduler
@@ -22,16 +33,6 @@ from stepagent.engine.protocol import (
     Suspended,
 )
 from stepagent.persistence.records import InstanceRecord
-from tests.support.builders import (
-    mk_api,
-    mk_egress,
-    mk_flow,
-    mk_ingress,
-    mk_judge_human,
-    mk_router,
-)
-from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
-from tests.support.memory_store import MemoryStore
 
 
 def _mk_instance(*nodes: Node) -> Instance:
@@ -199,9 +200,10 @@ def test_ready_nodes_sorted_by_node_id() -> None:
 async def test_execution_dispatched_in_lexicographic_order() -> None:
     flow = mk_flow(
         mk_ingress(),
-        mk_api("z_node", reads=("request",), writes=("z",)),
-        mk_api("a_node", reads=("request",), writes=("a",)),
+        mk_api("z_node", reads=("request",), writes=("z",), on_failure="egress_error"),
+        mk_api("a_node", reads=("request",), writes=("a",), on_failure="egress_error"),
         mk_egress("egress", reads=("a",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={
@@ -221,7 +223,7 @@ async def test_mixed_batch_outcomes_processed_in_lexicographic_order() -> None:
     """混合批（普通节点+出口节点）结果处理按字典序：先落地产出、后建立终态。"""
     flow = mk_flow(
         mk_ingress(),
-        mk_api("a", reads=("request",), writes=("a_out",)),
+        mk_api("a", reads=("request",), writes=("a_out",), on_failure="z_egress"),
         mk_egress("z_egress", reads=("request",)),
     )
     executor = ScriptedExecutor(
@@ -273,8 +275,9 @@ def _engine_with(executor: ScriptedExecutor) -> tuple[Engine, MemoryStore, Scrip
 async def test_straight_line_flow_reaches_success_terminal() -> None:
     flow = mk_flow(
         mk_ingress(),
-        mk_api("dedup", reads=("request",), writes=("duplicates",)),
+        mk_api("dedup", reads=("request",), writes=("duplicates",), on_failure="egress_error"),
         mk_egress("egress", reads=("duplicates",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={
@@ -289,7 +292,7 @@ async def test_straight_line_flow_reaches_success_terminal() -> None:
     terminal = store.terminal(iid)
     assert terminal is not None
     assert terminal.outcome == "success"
-    assert terminal.unexecuted == ()
+    assert terminal.unexecuted == ("egress_error",)
     assert store.board(iid) == {"request": {"text": "hi"}, "duplicates": [1, 2]}
     kinds = [e.kind.value for e in store.log(iid)]
     assert kinds[0] == "node_started"
@@ -359,9 +362,11 @@ async def test_suspend_then_submit_lands_and_completes() -> None:
             reads=("request",),
             writes=("verdict_final",),
             on_timeout="egress_timeout",
+            on_failure="egress_error",
         ),
         mk_egress("egress", reads=("verdict_final",)),
         mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={
@@ -394,9 +399,11 @@ async def test_submit_rejects_stale_generation() -> None:
             reads=("request",),
             writes=("verdict_final",),
             on_timeout="egress_timeout",
+            on_failure="egress_error",
         ),
         mk_egress("egress", reads=("verdict_final",)),
         mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={

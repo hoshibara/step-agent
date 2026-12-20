@@ -34,7 +34,10 @@ addopts = "-q"
 
 [tool.mypy]
 strict = true
-mypy_path = "src"
+# tests/unit 的平级导入（_flowkit / store_contract）需在搜索路径内；
+# explicit_package_bases 按 mypy_path 推导模块名（避免同文件双模块名）
+explicit_package_bases = true
+mypy_path = ["src", "tests/unit"]
 files = ["src", "tests"]
 # JSON 边界统一使用递归类型别名 JsonValue，禁 Any（Tech-Design §2.5.1）
 disallow_any_unimported = true

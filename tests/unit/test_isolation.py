@@ -7,13 +7,6 @@
 
 from __future__ import annotations
 
-from stepagent.dsl.flow import Node
-from stepagent.engine import scheduler
-from stepagent.engine.api import Engine, TriggerEvent
-from stepagent.engine.clock import FixedClock
-from stepagent.engine.instance import Instance
-from stepagent.engine.protocol import Failed, Produced
-from stepagent.persistence.records import InstanceRecord
 from tests.support.builders import (
     mk_api,
     mk_egress,
@@ -22,6 +15,14 @@ from tests.support.builders import (
 )
 from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
 from tests.support.memory_store import MemoryStore
+
+from stepagent.dsl.flow import Node
+from stepagent.engine import scheduler
+from stepagent.engine.api import Engine, TriggerEvent
+from stepagent.engine.clock import FixedClock
+from stepagent.engine.instance import Instance
+from stepagent.engine.protocol import Failed, Produced
+from stepagent.persistence.records import InstanceRecord
 
 
 def _mk_instance(*nodes: Node) -> Instance:
@@ -80,7 +81,7 @@ async def test_jump_isolates_waiting_downstream() -> None:
     flow = mk_flow(
         mk_ingress(),
         mk_api("s", reads=("request",), writes=("s_out",), on_failure="egress_error"),
-        mk_api("x", reads=("request", "s_out"), writes=("x_out",)),
+        mk_api("x", reads=("s_out",), writes=("x_out",), on_failure="egress_error"),
         mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
@@ -105,10 +106,11 @@ async def test_quarantine_precise_other_writer_unaffected() -> None:
     flow = mk_flow(
         mk_ingress(),
         mk_api("s", reads=("request",), writes=("s_out",), on_failure="fallback"),
-        mk_api("c", reads=("request",), writes=("c_out",)),
-        mk_api("y", reads=("c_out",), writes=("y_out",)),
-        mk_api("fallback", reads=("error",), writes=("fallback_out",)),
+        mk_api("c", reads=("request",), writes=("c_out",), on_failure="egress_error"),
+        mk_api("y", reads=("c_out",), writes=("y_out",), on_failure="egress_error"),
+        mk_api("fallback", reads=("error",), writes=("fallback_out",), on_failure="egress_error"),
         mk_egress("egress", reads=("y_out",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={
@@ -134,9 +136,10 @@ async def test_revival_via_repair_write() -> None:
     flow = mk_flow(
         mk_ingress(),
         mk_api("a", reads=("request",), writes=("session_ready",), on_failure="fix"),
-        mk_api("fix", reads=("error", "request"), writes=("session_ready",)),
-        mk_api("b", reads=("session_ready",), writes=("b_out",)),
+        mk_api("fix", reads=("error",), writes=("session_ready",), on_failure="egress_error"),
+        mk_api("b", reads=("session_ready",), writes=("b_out",), on_failure="egress_error"),
         mk_egress("egress", reads=("b_out",)),
+        mk_egress("egress_error", reads=("error",)),
     )
     executor = ScriptedExecutor(
         scripts={

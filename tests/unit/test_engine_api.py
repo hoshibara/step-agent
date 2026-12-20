@@ -11,6 +11,9 @@ import dataclasses
 from collections.abc import Callable, Iterator
 
 import pytest
+from tests.support.builders import mk_egress, mk_flow, mk_ingress, mk_wait
+from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
+from tests.support.memory_store import MemoryStore
 
 from stepagent import JsonValue
 from stepagent.dsl.flow import Flow
@@ -30,9 +33,6 @@ from stepagent.engine.api import (
 from stepagent.engine.clock import FixedClock, SystemClock
 from stepagent.persistence.records import WriteOp
 from stepagent.validator.api import RuleChecker, ValidationError
-from tests.support.builders import mk_egress, mk_flow, mk_ingress
-from tests.support.fake_executors import ScriptedExecutor, produced, registry_of
-from tests.support.memory_store import MemoryStore
 
 
 @pytest.fixture
@@ -53,12 +53,27 @@ def rule_adder() -> Iterator[Callable[[RuleChecker], None]]:
 
 def _engine(store: MemoryStore | None = None) -> tuple[Engine, MemoryStore]:
     st = store or MemoryStore()
-    executor = ScriptedExecutor(scripts={"ingress": [produced({"request": "v"})]})
+    executor = ScriptedExecutor(
+        scripts={"ingress": [produced({"request": "v"})], "w": [Suspended(request={})]}
+    )
     return Engine(store=st, registry=registry_of(executor), clock=FixedClock()), st
 
 
 def _two_node_flow() -> Flow:
-    return mk_flow(mk_ingress(), mk_egress("egress", reads=()))
+    """ingress → 挂起追问 → 出口：合法图且 start 后停在挂起点（running）。"""
+    return mk_flow(
+        mk_ingress(),
+        mk_wait(
+            "w",
+            reads=("request",),
+            writes=("reply",),
+            on_timeout="egress_timeout",
+            on_failure="egress_error",
+        ),
+        mk_egress("egress", reads=("reply",)),
+        mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
+    )
 
 
 # ---- 协议类型 ----
@@ -246,9 +261,11 @@ async def test_cancel_finalizes_cancelled_terminal_record() -> None:
     terminal = store.terminal(iid)
     assert terminal is not None
     assert terminal.outcome == "cancelled"
-    assert terminal.unexecuted == ("egress",)
+    assert terminal.unexecuted == ("egress", "egress_error", "egress_timeout", "w")
     kinds = [entry.kind.value for entry in store.log(iid)]
-    assert kinds[-1] == "instance_terminal"
+    assert "instance_terminal" in kinds
+    # 挂起中取消：终态记录先行落盘，凭证作废日志随后（cancel_instance 顺序）
+    assert kinds[-1] == "credential_invalidated"
     assert engine.state(iid).status == "cancelled"
 
 

@@ -39,14 +39,14 @@ def _flow() -> Flow:
         mk_api("fetch", reads=("request",), writes=("history",), on_failure="egress_error"),
         mk_judge_model(
             "judge",
-            reads=("request", "history"),
+            reads=("history",),
             writes=("verdict",),
             on_failure="egress_error",
             retry=2,
         ),
         mk_judge_human(
             "human_review",
-            reads=("request", "history", "verdict"),
+            reads=("verdict",),
             writes=("verdict_final",),
             on_timeout="egress_timeout",
             on_failure="egress_error",
@@ -54,7 +54,7 @@ def _flow() -> Flow:
         ),
         mk_template(
             "render",
-            reads=("request", "verdict_final"),
+            reads=("verdict_final",),
             writes=("ticket_text",),
             on_failure="egress_error",
         ),

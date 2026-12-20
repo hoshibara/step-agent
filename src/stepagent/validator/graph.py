@@ -56,7 +56,11 @@ class DerivedGraph:
         )
 
     def restricted_to(self, keep: frozenset[str]) -> DerivedGraph:
-        """节点集诱导子图（边两端均在集合内）。"""
+        """节点集诱导子图（边两端均在集合内）。
+
+        边分类独立判定（非互斥）：同一对 (s,t) 可同时为数据边与
+        控制边（如 on_failure 目标恰读跳转源字段）——各身份分别
+        保留，供活性跳转族的"源不写入"类型敏感判定使用。"""
         kept = keep & frozenset(self.nodes)
         succ: dict[str, set[str]] = {n: set() for n in kept}
         pred: dict[str, set[str]] = {n: set() for n in kept}
@@ -69,9 +73,9 @@ class DerivedGraph:
                 pred[dst].add(src)
                 if (src, dst) in self.data_edges:
                     data.add((src, dst))
-                elif (src, dst) in self.route_edges:
+                if (src, dst) in self.route_edges:
                     route.add((src, dst))
-                else:
+                if (src, dst) in self.jump_edges:
                     jump.add((src, dst))
         return DerivedGraph(
             nodes=tuple(sorted(kept)),
