@@ -95,7 +95,9 @@ def default_registry(
         "API",
         ApiExecutor(
             endpoint_urls or {},
-            http_client if http_client is not None else httpx.AsyncClient(),
+            http_client
+            if http_client is not None
+            else httpx.AsyncClient(trust_env=False),  # 不读环境代理（部署确定性）
             asset_table.schemas,
         ),
     )

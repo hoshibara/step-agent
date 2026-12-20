@@ -612,6 +612,11 @@ async def handle_produced(
     for w in writes:
         set_path(inst.blackboard, w.path, w.value)
         inst.written.add(w.path)
+        # 写入表记录节点 writes 声明区域（设计 §3.1：writes 声明写入该路径
+        # 含其子树）——叶子与声明区域双记，就绪/传播按声明区域判定
+        for declared in node.writes:
+            if is_ancestor(declared, w.path):
+                inst.written.add(declared)
     inst.node_state[nid] = "done"
     if writes:
         await store.write_blackboard(iid, writes)
@@ -623,8 +628,8 @@ async def handle_produced(
         iid,
         LogEntry(LogKind.NODE_COMPLETED, nid, {"writes": [w.path for w in writes]}, now),
     )
-    for w in writes:
-        propagate_write(inst, nid, w.path)
+    for declared in node.writes:
+        propagate_write(inst, nid, declared)
     if node.type == "IO_EGRESS":
         await finalize_instance(store, clock, inst, "success")
 
@@ -758,6 +763,10 @@ async def land_submission(
     for w in writes:
         set_path(inst.blackboard, w.path, w.value)
         inst.written.add(w.path)
+        # 同上：写入表记录 writes 声明区域（叶子与声明双记）
+        for declared in node.writes:
+            if is_ancestor(declared, w.path):
+                inst.written.add(declared)
     inst.node_state[nid] = "done"
     if writes:
         await store.write_blackboard(iid, tuple(writes))
@@ -769,7 +778,7 @@ async def land_submission(
         iid,
         LogEntry(LogKind.NODE_COMPLETED, nid, {"writes": [w.path for w in writes]}, now),
     )
-    for w in writes:
-        propagate_write(inst, nid, w.path)
+    for declared in node.writes:
+        propagate_write(inst, nid, declared)
     await run(store, registry, clock, inst)
     return Accepted()
