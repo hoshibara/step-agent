@@ -12,15 +12,29 @@ from _flowkit import (
     egress,
     errors_of,
     ingress,
+    judge_human,
     judge_model,
     rule_errors,
     script,
+    wait,
 )
 
 from stepagent import JsonValue
 from stepagent.validator.content import ContentSource, set_content_source
 
 _REPLY = {"reply.md": "已处理完毕"}
+
+_MSG_SCHEMA: dict[str, JsonValue] = {
+    "type": "object",
+    "required": ["msg"],
+    "properties": {
+        "msg": {
+            "type": "object",
+            "required": ["body"],
+            "properties": {"body": {"type": "string"}},
+        }
+    },
+}
 
 
 def _source(
@@ -334,3 +348,187 @@ class Test规则14反例:
         hits = rule_errors(errors, 14)
         assert len(hits) == 1
         assert "response_mapping" in hits[0].message
+
+class TestSchema组装引用检查:
+    """task_schema/question_schema 组装引用 ⊆ reads（设计规则 14 明列）：
+    schema 内容中的 mustache 变量经守卫管道校验；纯 JSON Schema 零检查；
+    内容不可得跳过。"""
+
+    def test_task_schema组装变量在reads中通过(self) -> None:
+        set_content_source(
+            ContentSource(
+                {
+                    "task": {
+                        "type": "object",
+                        "properties": {
+                            "summary": {
+                                "type": "string",
+                                "description": "结论：{{verdict}}",
+                            }
+                        },
+                    }
+                },
+                _REPLY,
+                {},
+            )
+        )
+        errors = errors_of(
+            [
+                ingress(),
+                _judge_human(reads=("request", "verdict")),
+                egress(reads=("verdict_final",), target="verdict_final"),
+                egress(node_id="egress_error", reads=("request",)),
+            ]
+        )
+        assert rule_errors(errors, 14) == ()
+
+    def test_task_schema组装变量越界被拒(self) -> None:
+        set_content_source(
+            ContentSource(
+                {"task": {"type": "object", "properties": {"a": {"description": "{{ghost}}"}}}},
+                _REPLY,
+                {},
+            )
+        )
+        errors = errors_of(
+            [ingress(), _judge_human(reads=("request",)), egress(reads=("verdict_final",), target="verdict_final")]
+        )
+        hits = rule_errors(errors, 14)
+        assert len(hits) == 1
+        assert "task_schema" in hits[0].message
+
+    def test_question_schema组装变量越界被拒(self) -> None:
+        set_content_source(
+            ContentSource(
+                {
+                    "question": {
+                        "type": "object",
+                        "properties": {"q": {"description": "请澄清 {{ghost}}"}},
+                    }
+                },
+                _REPLY,
+                {},
+            )
+        )
+        errors = errors_of(
+            [
+                ingress(),
+                wait("clarify", reads=("request",), writes=("clarify_reply",)),
+                egress(reads=("request",)),
+                egress(node_id="egress_error", reads=("request",)),
+                egress(node_id="egress_timeout", reads=("request",)),
+            ]
+        )
+        hits = rule_errors(errors, 14)
+        assert len(hits) == 1
+        assert "question_schema" in hits[0].message
+
+    def test_纯JSONSchema零检查(self) -> None:
+        set_content_source(
+            ContentSource(
+                {"task": {"type": "object", "properties": {"a": {"type": "string"}}}},
+                _REPLY,
+                {},
+            )
+        )
+        errors = errors_of([ingress(), _judge_human(reads=("request",)), egress(reads=("verdict_final",), target="verdict_final")])
+        assert rule_errors(errors, 14) == ()
+
+    def test_内容不可得跳过(self) -> None:
+        _source()
+        errors = errors_of([ingress(), _judge_human(reads=("request",)), egress(reads=("verdict_final",), target="verdict_final")])
+        assert rule_errors(errors, 14) == ()
+
+
+def _judge_human(reads: tuple[str, ...]) -> dict[str, JsonValue]:
+    return judge_human("review", reads, ("verdict_final",), on_timeout="egress_error")
+
+
+class TestIngressMapping左值Schema一致性:
+    """mapping 左值每段 ∈ input_schema required（设计 §6.2 运行期承诺封闭）：
+    optional 字段合法缺失时投影必失败，而 IO_INGRESS 豁免 on_failure——
+    缺口会外溢为实例失败终态，加载期封闭。"""
+
+    def test_左值逐段在required中通过(self) -> None:
+        set_content_source(ContentSource({"incoming-msg": _MSG_SCHEMA}, _REPLY, {}))
+        errors = errors_of([ingress(), egress(reads=("request",))])
+        assert rule_errors(errors, 14) == ()
+
+    def test_顶层段不在required被拒(self) -> None:
+        schema = dict(_MSG_SCHEMA)
+        del schema["required"]
+        set_content_source(ContentSource({"incoming-msg": schema}, _REPLY, {}))
+        errors = errors_of([ingress(), egress(reads=("request",))])
+        hits = rule_errors(errors, 14)
+        assert len(hits) == 1
+        assert "required" in hits[0].message
+
+    def test_子段不在required被拒(self) -> None:
+        schema: JsonValue = {
+            "type": "object",
+            "required": ["msg"],
+            "properties": {
+                "msg": {
+                    "type": "object",
+                    "properties": {"body": {"type": "string"}},
+                }
+            },
+        }
+        set_content_source(ContentSource({"incoming-msg": schema}, _REPLY, {}))
+        errors = errors_of([ingress(), egress(reads=("request",))])
+        hits = rule_errors(errors, 14)
+        assert len(hits) == 1
+        assert "body" in hits[0].message
+
+    def test_anyOf一分支缺required被拒(self) -> None:
+        branch_ok = dict(_MSG_SCHEMA)
+        branch_bad: JsonValue = {
+            "type": "object",
+            "required": [],
+            "properties": {"msg": {"type": "string"}},
+        }
+        schema: JsonValue = {"anyOf": [branch_ok, branch_bad]}
+        set_content_source(ContentSource({"incoming-msg": schema}, _REPLY, {}))
+        errors = errors_of([ingress(), egress(reads=("request",))])
+        hits = rule_errors(errors, 14)
+        assert len(hits) == 1
+
+    def test_allOf一分支缺required被拒(self) -> None:
+        branch_bad: JsonValue = {
+            "type": "object",
+            "required": [],
+            "properties": {"msg": {"type": "string"}},
+        }
+        schema: JsonValue = {"allOf": [dict(_MSG_SCHEMA), branch_bad]}
+        set_content_source(ContentSource({"incoming-msg": schema}, _REPLY, {}))
+        errors = errors_of([ingress(), egress(reads=("request",))])
+        hits = rule_errors(errors, 14)
+        assert len(hits) == 1
+
+    def test_内容不可得跳过(self) -> None:
+        """input_schema 未注册时 Guard 按 schema_unknown 拒收，事件到不了
+        执行器，缝隙不可达——加载期跳过，不误拒。"""
+        _source()
+        errors = errors_of([ingress(), egress(reads=("request",))])
+        assert rule_errors(errors, 14) == ()
+
+    def test_左值路径非法被拒(self) -> None:
+        set_content_source(ContentSource({"incoming-msg": _MSG_SCHEMA}, _REPLY, {}))
+        nodes: list[dict[str, JsonValue]] = [
+            {
+                "id": "ingress",
+                "type": "IO_INGRESS",
+                "title": "触发",
+                "writes": ["request"],
+                "impl": {
+                    "channel": "channel://wecom",
+                    "input_schema": "schema://incoming-msg",
+                    "mapping": {"a..b": "request.text"},
+                },
+            },
+            egress(reads=("request",)),
+        ]
+        errors = errors_of(nodes)
+        hits = rule_errors(errors, 14)
+        assert len(hits) == 1
+        assert "非法消息路径" in hits[0].message

@@ -57,6 +57,14 @@ def check(flow: Flow) -> tuple[ValidationError, ...]:
             )
         )
         return tuple(errors)
+    if not any(node.type == "IO_EGRESS" for node in flow.nodes):
+        errors.append(
+            ValidationError(
+                rule=3,
+                message="流程至少需要一个 IO_EGRESS（汇点，设计 §3.1 图约束）",
+            )
+        )
+        return tuple(errors)
     if not sinks:
         errors.append(
             ValidationError(

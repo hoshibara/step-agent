@@ -38,7 +38,9 @@ from stepagent.engine.protocol import (
     ExecutorRegistry,
     Failed,
     Produced,
+    Rejected,
     Routed,
+    SubmitOutcome,
     Suspended,
 )
 from stepagent.persistence.api import Store
@@ -716,8 +718,16 @@ async def land_submission(
     inst: Instance,
     cred: CredentialState,
     payload: Mapping[str, JsonValue],
-) -> Accepted:
-    """回填落地：凭证立即作废、payload 按挂载语义写黑板、节点完成、续调度。
+) -> SubmitOutcome:
+    """回填落地：挂载对应性前置 → 凭证立即作废、payload 按挂载语义写
+    黑板、节点完成、续调度。
+
+    挂载对应性前置（设计 §6.8：引擎只接受过 schema 的合规回填）——
+    回填顶层键 ⊆ writes 挂载路径才落地；不对应返回 ``Rejected(
+    "schema_mismatch")``：凭证保持有效（提交者可修正重提）、节点状态
+    不动、不触发失败跳转（旧实现失败跳转却向渠道回报 Accepted，构成
+    "报成功实际失败"缝隙）。校验为纯内存同步判定（无 await 点），置于
+    凭证作废之前不破坏原子裁决语义（§2.4.3(f)）。
 
     内存迁移（凭证落地作废）在事件处理内同步完成（无 await 点）——回填
     与重派/超时的原子裁决基础：先落地者胜出（§2.4.3(f)）。决定留痕
@@ -729,6 +739,8 @@ async def land_submission(
     cid = cred.record.credential_id
     nid = cred.record.node_id
     node = inst.nodes[nid]
+    if any(key not in node.writes for key in payload):
+        return Rejected("schema_mismatch")
     inst.credentials[cid] = replace(cred, status="invalidated", reason="landed")
     inst.deadlines.pop(cid, None)
     decision: dict[str, JsonValue] = {"at": now, "payload": dict(payload)}
@@ -753,13 +765,7 @@ async def land_submission(
     await store.invalidate_credential(cid)
     writes: list[WriteOp] = []
     for key in sorted(payload):
-        if key in node.writes:
-            writes.append(WriteOp(path=key, value=payload[key]))
-    if len(writes) != len(payload):
-        await handle_failed(
-            store, clock, inst, nid, "schema_mismatch", "回填字段与 writes 挂载不对应"
-        )
-        return Accepted()
+        writes.append(WriteOp(path=key, value=payload[key]))
     for w in writes:
         set_path(inst.blackboard, w.path, w.value)
         inst.written.add(w.path)

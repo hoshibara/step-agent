@@ -120,6 +120,18 @@ class Test规则3前半反例:
         hits = rule_errors(errors, 3)
         assert len(hits) >= 1
 
+    def test_无EGRESS显式拒绝(self) -> None:
+        """仅有挂起点而无 IO_EGRESS：显式报"至少一个 IO_EGRESS"
+        （设计 §3.1 图约束），不依赖终止性检查间接拒绝。"""
+        errors = errors_of(
+            [
+                ingress(),
+                wait("clarify", reads=("request",), writes=("clarify_reply",)),
+            ]
+        )
+        hits = [e for e in rule_errors(errors, 3) if "IO_EGRESS" in e.message]
+        assert len(hits) == 1
+
     def test_孤立触发端点死路被拒(self) -> None:
         """入口无任何数据/控制后继（写入无人消费且无跳转目标指向它）——
         全部路径无法到达出口。"""

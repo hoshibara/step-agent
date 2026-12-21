@@ -106,7 +106,9 @@ class ExecutorRegistry:
         return self._bindings.get(node_type)
 
 
-RejectReason = Literal["credential_invalid", "generation_stale", "instance_terminated"]
+RejectReason = Literal[
+    "credential_invalid", "generation_stale", "instance_terminated", "schema_mismatch"
+]
 
 
 @dataclass(frozen=True)
@@ -116,7 +118,10 @@ class Accepted:
 
 @dataclass(frozen=True)
 class Rejected:
-    """回填拒收（防御性：正常流已被渠道 Guard 拦截）。"""
+    """回填拒收。渠道 Guard 拦截为主防线（不合规提交不触碰引擎）；
+    schema_mismatch 为引擎侧兜底——回填顶层键与 writes 挂载不对应时
+    拒收本次提交（凭证保持有效可修正重提，节点状态不动），闭合
+    "报成功实际失败"缝隙（设计 §6.8：引擎只接受过 schema 的合规回填）。"""
 
     reason: RejectReason
 

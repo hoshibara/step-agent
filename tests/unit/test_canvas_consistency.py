@@ -138,7 +138,7 @@ _NODES: tuple[Node, ...] = (
         reads=("verdict_final",),
         writes=("summary",),
         on_failure="egress_error",
-        impl=TemplateImpl(template="template://summary.md", engine="jinja"),
+        impl=TemplateImpl(template="template://summary.md", engine="mustache"),
     ),
     Node(
         id="egress",

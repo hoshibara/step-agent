@@ -119,6 +119,7 @@ async def test_dispatch_payload_materials_and_credential() -> None:
     assert materials["credential_id"] == "inst-1:human_review:2"
     assert materials["assignee"] == "role://t"
     assert materials["task_schema"] == "schema://task"
+    assert materials["decision_schema"] == "schema://d"
     assert materials["inputs"] == {"request": {"text": "hi"}}
     assert outcome.request == materials
 

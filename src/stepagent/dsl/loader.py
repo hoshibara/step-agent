@@ -12,6 +12,7 @@ annotations 开放字典透传（REQ-DSL-007）。
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
@@ -45,6 +46,9 @@ _NODE_TYPES: frozenset[str] = frozenset(
 _STAGES: frozenset[str] = frozenset({"INGRESS", "PRE", "JUDGE", "POST", "EGRESS"})
 _HTTP_METHODS: frozenset[str] = frozenset({"GET", "POST", "PUT", "DELETE"})
 _RUNTIMES: frozenset[str] = frozenset({"python", "shell", "node"})
+_ENGINES: frozenset[str] = frozenset({"mustache"})
+# 节点 id 命名（设计 §6.1：snake_case）——小写字母开头，仅含小写字母/数字/下划线。
+_NODE_ID_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 _KNOWN_NODE_KEYS: frozenset[str] = frozenset(
     {
         "id",
@@ -348,7 +352,9 @@ def _load_impl(
         )
     if node_type == "TEMPLATE":
         template = _req_ref(impl, "template", ("template",), node_id, errors)
-        engine = _req_str(impl, "engine", node_id, errors)
+        # 渲染引擎限定纯替换类 mustache 风格（设计 §6.7）；非 mustache 的
+        # 模板语法（如 {%...%}）逃过模板变量静态校验，加载期即拒绝。
+        engine = _req_enum(impl, "engine", _ENGINES, node_id, errors)
         strict_raw = impl.get("strict")
         strict: bool = True
         if strict_raw is not None:
@@ -427,12 +433,27 @@ def _load_node(
     if not isinstance(raw, dict):
         _err(errors, 0, f"nodes[{index}] 必须为对象", None)
         return None
-    node_id_value = raw.get("id")
-    node_id = (
-        node_id_value
-        if isinstance(node_id_value, str) and node_id_value
-        else f"nodes[{index}]"
-    )
+    # id 必填且 snake_case（设计 §6.1 字段表、规则 1 的存在性前提）；
+    # 缺失/非法一律拒绝，不再以索引占位名改写放行。占位名仅用于错误定位。
+    raw_id = raw.get("id")
+    if not isinstance(raw_id, str) or not raw_id:
+        _err(
+            errors,
+            1,
+            f"节点 id 必填（非空字符串）：nodes[{index}] 缺少合法 id，得到 {raw_id!r}",
+            f"nodes[{index}]",
+        )
+        return None
+    if _NODE_ID_PATTERN.fullmatch(raw_id) is None:
+        _err(
+            errors,
+            1,
+            f"节点 id 非法: {raw_id!r}（须为 snake_case：小写字母开头，"
+            "仅含小写字母/数字/下划线）",
+            raw_id,
+        )
+        return None
+    node_id = raw_id
     type_raw = raw.get("type")
     if not isinstance(type_raw, str) or type_raw not in _NODE_TYPES:
         _err(

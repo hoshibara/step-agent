@@ -295,10 +295,32 @@ class Test节点结构错误:
         assert result.flow is None
         assert any("title" in e.message for e in result.errors)
 
-    def test_缺少id时以索引定位(self) -> None:
+    def test_缺少id时以索引定位并拒绝(self) -> None:
+        """缺 id 报规则 1 错误（定位用索引占位名），不再改写放行。"""
         result = load(_flow([{"type": "SCRIPT", "title": "t"}]))
         assert result.flow is None
         assert result.errors[0].node_id == "nodes[0]"
+        assert result.errors[0].rule == 1
+        assert "id 必填" in result.errors[0].message
+
+    def test_id空字符串与非字符串被拒(self) -> None:
+        for bad in ("", 7, None):
+            result = load(_flow([{"id": bad, "type": "SCRIPT", "title": "t"}]))
+            assert result.flow is None, bad
+            assert any(e.rule == 1 for e in result.errors), bad
+
+    def test_id非snake_case被拒(self) -> None:
+        for bad in ("MyNode", "my-node", "1node", "_node", "node$"):
+            result = load(_flow([_node("SCRIPT", {"runtime": "python", "entry": "scripts/a.py"}, id=bad)]))
+            assert result.flow is None, bad
+            assert any("snake_case" in e.message for e in result.errors), bad
+
+    def test_id合法snake_case通过(self) -> None:
+        result = load(
+            _flow([_node("SCRIPT", {"runtime": "python", "entry": "scripts/a.py"}, id="my_node_1")])
+        )
+        assert result.flow is not None
+        assert result.flow.nodes[0].id == "my_node_1"
 
     def test_stage非法值(self) -> None:
         node = _node("SCRIPT", {"runtime": "python", "entry": "scripts/a.py"}, stage="FOO")

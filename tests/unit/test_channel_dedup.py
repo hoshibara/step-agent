@@ -110,6 +110,29 @@ async def test_malformed_credential_rejected_without_engine_touch() -> None:
     assert spy.submit_calls == []
 
 
+async def test_engine_mount_mismatch_rejected_and_retryable() -> None:
+    """引擎侧挂载不对应拒收透传渠道（rejected/engine），凭证不被 gate
+    封闭——修正挂载形态后重提可达引擎并落地（A4 缝隙闭合：旧实现
+    引擎失败跳转却回报 Accepted，提交者收到成功回执而节点已失败）。"""
+    schemas: dict[str, JsonValue] = dict(_SCHEMAS)
+    schemas["raw"] = {"type": "object"}
+    engine, store = make_engine()
+    spy = EngineSpy(engine)
+    gate = DedupGate()
+    channel = DefaultChannel(spy, SchemaGuard(schemas), gate)
+    instance_id = await engine.start(wait_flow(), TriggerEvent(endpoint="ingress"))
+    credential_id = f"{instance_id}:w:1"
+    first = await channel.submit_reply(credential_id, "schema://raw", {"ghost": 1})
+    assert first == SubmissionOutcome("rejected", "engine", "schema_mismatch")
+    assert engine.state(instance_id).status == "running"
+    second = await channel.submit_reply(
+        credential_id, "schema://rep", {"text": "hi"}, mount="reply"
+    )
+    assert second == SubmissionOutcome("accepted", "engine", None)
+    board = await store.load_blackboard(instance_id)
+    assert board["reply"] == {"text": "hi"}
+
+
 # ---- gate 单元（代际刷新 / 重放 / 判定序）----
 
 

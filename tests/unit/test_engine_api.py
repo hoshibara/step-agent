@@ -281,6 +281,38 @@ def test_accepted_rejected_shapes() -> None:
     assert Accepted() == Accepted()
     assert Rejected(reason="generation_stale").reason == "generation_stale"
 
+
+async def test_submit_mount_mismatch_rejected_and_retryable() -> None:
+    """回填顶层键与 writes 挂载不对应 → 引擎拒收（schema_mismatch）：
+    凭证保持有效可修正重提、节点状态不动、无失败跳转——闭合
+    "报成功实际失败"缝隙（A4）。"""
+    flow = mk_flow(
+        mk_ingress(),
+        mk_wait(
+            "w",
+            reads=("request",),
+            writes=("reply",),
+            on_timeout="egress_timeout",
+            on_failure="egress_error",
+        ),
+        mk_egress("egress", reads=("reply",)),
+        mk_egress("egress_timeout", reads=("error",)),
+        mk_egress("egress_error", reads=("error",)),
+    )
+    executor = ScriptedExecutor(
+        scripts={"ingress": [produced({"request": "v"})], "w": [Suspended(request={})]}
+    )
+    store = MemoryStore()
+    engine = Engine(store=store, registry=registry_of(executor), clock=FixedClock())
+    iid = await engine.start(flow, TriggerEvent(endpoint="ingress", payload={}))
+    outcome = await engine.submit(f"{iid}:w:1", {"ghost": 1})
+    assert outcome == Rejected(reason="schema_mismatch")
+    assert engine.state(iid).status == "running"
+    assert not [e for e in store.log(iid) if e.kind == LogKind.NODE_FAILED]
+    assert not [e for e in store.log(iid) if e.kind == LogKind.CREDENTIAL_LANDED]
+    retry = await engine.submit(f"{iid}:w:1", {"reply": "ok"})
+    assert isinstance(retry, Accepted)
+
 # ---- 执行器上下文协议支撑（M4b 前置；REQ-EXE-010/075）----
 
 

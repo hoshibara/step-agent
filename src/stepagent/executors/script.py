@@ -19,8 +19,13 @@
 fail-closed（Tech-Design §2.4.3(i)）：无权限环境（探测失败）拒绝启动
 SCRIPT 执行器——沙箱约束不可静默放松；探测原因进入失败消息。
 
-纯度：env_whitelist 默认空（仅白名单内环境变量透传 + 硬编码 PATH），
-相同输入相同输出由测试注入固定时钟验证（REQ-EXE-051）。
+纯度与环境：env_whitelist 默认空（仅白名单内环境变量透传 + 硬编码
+PATH）。确定性豁免（2026-12-20 用户决策，与 REQ-DFX-006 默认信任策略
+同源）：seccomp 白名单放行 clock_gettime/clock_nanosleep/clock_getres/
+getrandom（脚本可读时钟与随机源，设计 §6.6"禁随机数、禁读当前时间"
+不做运行时强制）——确定性交脚本作者自律，需要确定性的流程以黑板传入
+时间等约定表达；框架层不提供确定性检查（既无固定时钟注入，也无输出
+比对）。
 """
 
 from __future__ import annotations

@@ -52,6 +52,9 @@ class JudgeHumanExecutor:
         if isinstance(assignee, Failed):
             return assignee
         credential_id = f"{ctx.instance_id}:{node.id}:{ctx.generation}"
+        # decision_schema 随材料交付（设计 §6.8：decision 界面按
+        # decision_schema 渲染，表单层据此拦截不合规提交）——与 IO_WAIT
+        # 的 question_schema 同构，渠道层无须旁路读取流程声明。
         materials: dict[str, JsonValue] = {
             "instance_id": ctx.instance_id,
             "node_id": node.id,
@@ -59,6 +62,7 @@ class JudgeHumanExecutor:
             "credential_id": credential_id,
             "assignee": assignee,
             "task_schema": impl.task_schema,
+            "decision_schema": impl.decision_schema,
             "inputs": dict(ctx.snapshot),
         }
         task = TaskPayload(
